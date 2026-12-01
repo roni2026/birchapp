@@ -1,626 +1,451 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  SafeAreaView,
+  BackHandler,
+  Dimensions,
+  Keyboard,
+  Linking,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import WebView, { WebViewMessageEvent } from "react-native-webview";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import WebView, { type WebViewMessageEvent } from "react-native-webview";
 import { embeddedWebApp } from "./native/generatedWebApp";
+import { portalAgentScript } from "./native/generatedPortalAgent";
 import {
-  BridgeMessage,
-  discoverDocumentActionsScript,
-  documentActionScript,
-  extractOrderEntriesScript,
-  gridOperationScript,
-  loginScript,
-  mobilePortalScript,
-  openDocumentScript,
-  openPortalTabScript,
-  paginatePortalScript,
-  portalLogoutScript,
-  portalMonitorScript,
-  portalStateScript,
-  printDetailsScript,
-  searchPortalScript,
-  selectOrderEntryScript,
-  selectSelectizeOptionScript,
-  selectizeOptionsScript,
-  uiBridgeScript,
+  DEFAULT_LOGIN_URL,
+  DESKTOP_USER_AGENT,
+  IMMEDIATE_OPS,
+  PORTAL_DESKTOP_WIDTH,
+  agentCommandScript,
+  navigateScript,
+  parsePortalMessage,
+  uiDeliverScript,
+  uiInsetsScript,
+  type AgentCommand,
 } from "./native/bridge";
 
-const portalUrl = (host: string) =>
-  `https://${host}.birchstreetsystems.com/j4/login.jsp?subscriberID=458&businessModelID=undefined`;
+type Outgoing = AgentCommand & { acked: boolean };
+type Surface = { mode: "popup" | "page"; title: string; loading: boolean; depth: number };
+type PopupInfo = { title?: string; name?: string; loading?: boolean };
 
-type Credentials = { loginID: string; password: string };
-type PortalEntry = { value: string; label: string };
-type PortalUser = { name: string; account: string };
-type PortalSearchRequest = {
-  section: "requests" | "orders" | "items" | "orderList";
-  view?: string;
-  column?: string;
-  query?: string;
-  entry?: string;
-  executeSearch?: boolean;
-  autoSearchEmpty?: boolean;
-};
+const NAVY = "#0D1A2D";
+const AQUA = "#4BA69E";
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Main />
+    </SafeAreaProvider>
+  );
+}
+
+function Main() {
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const ui = useRef<WebView>(null);
   const portal = useRef<WebView>(null);
-  const credentialsRef = useRef<Credentials | null>(null);
-  const loginPendingRef = useRef(false);
-  const loginSubmittedRef = useRef(false);
-  const loginTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSearchRef = useRef<Record<string, PortalSearchRequest>>({});
-  const lastGridRef = useRef<
-    Record<
-      string,
-      {
-        section: "items" | "orderList";
-        entryValue?: string;
-        entryLabel?: string;
-        column?: string;
-        query?: string;
-        clear?: boolean;
+  const [portalUrl, setPortalUrl] = useState<string | null>(null);
+  const portalUrlRef = useRef<string | null>(null);
+  const [surface, setSurface] = useState<Surface | null>(null);
+  const surfaceRef = useRef<Surface | null>(null);
+  const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
+  const [keyboard, setKeyboard] = useState(0);
+  const outbox = useRef(new Map<string, Outgoing>());
+  surfaceRef.current = surface;
+
+  const toUi = useCallback((message: Record<string, unknown>) => {
+    ui.current?.injectJavaScript(uiDeliverScript(message));
+  }, []);
+
+  const native = useCallback(
+    (name: string, detail: Record<string, unknown> = {}) => toUi({ type: "native", name, ...detail }),
+    [toUi],
+  );
+
+  const sendToAgent = useCallback((command: AgentCommand) => {
+    portal.current?.injectJavaScript(agentCommandScript(command));
+  }, []);
+
+  const agentNow = useCallback(
+    (op: string) => sendToAgent({ id: `n${Date.now().toString(36)}`, op }),
+    [sendToAgent],
+  );
+
+  // Keep the interface clear of the status bar and the gesture bar.
+  useEffect(() => {
+    ui.current?.injectJavaScript(uiInsetsScript(insets.top, insets.bottom));
+  }, [insets.bottom, insets.top]);
+
+  // With edge-to-edge Android the window may not shrink for the keyboard;
+  // pad the WebViews so the focused field scrolls into view.
+  useEffect(() => {
+    let baseline = Dimensions.get("window").height;
+    const show = Keyboard.addListener("keyboardDidShow", (event) => {
+      const now = Dimensions.get("window").height;
+      const resized = baseline - now > 80;
+      setKeyboard(resized ? 0 : event.endCoordinates.height);
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      setKeyboard(0);
+      baseline = Dimensions.get("window").height;
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  const closeSurface = useCallback(() => {
+    if (surfaceRef.current?.mode === "popup") agentNow("popupCloseAll");
+    setSurface(null);
+  }, [agentNow]);
+
+  const backSurface = useCallback(() => {
+    if (surfaceRef.current?.mode === "popup") agentNow("popupBack");
+    else setSurface(null);
+  }, [agentNow]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (fallbackUrl) {
+        setFallbackUrl(null);
+        return true;
       }
-    >
-  >({});
-  const portalHost = "app03";
-  const [portalVisible, setPortalVisible] = useState(false);
-  const [portalLoading, setPortalLoading] = useState(false);
-  const [portalTitle, setPortalTitle] = useState("BirchStreet");
-  const [portalCanGoBack, setPortalCanGoBack] = useState(false);
+      if (surfaceRef.current) {
+        backSurface();
+        return true;
+      }
+      native("back");
+      return true;
+    });
+    return () => subscription.remove();
+  }, [backSurface, fallbackUrl, native]);
 
-  const sendUiEvent = useCallback((type: string, detail: Record<string, unknown> = {}) => {
-    ui.current?.injectJavaScript(`
-      window.dispatchEvent(new CustomEvent(${JSON.stringify(type)}, {
-        detail: ${JSON.stringify(detail)}
-      }));
-      true;
-    `);
+  const openPortal = useCallback((url: string) => {
+    if (portalUrlRef.current !== url) {
+      portalUrlRef.current = url;
+      setPortalUrl(url);
+    } else {
+      portal.current?.injectJavaScript(navigateScript(url));
+    }
   }, []);
-
-  const log = useCallback(
-    (level: "info" | "warn" | "error", message: string, detail: Record<string, unknown> = {}) => {
-      sendUiEvent("birchstreet:log", {
-        timestamp: new Date().toISOString(),
-        level,
-        message,
-        ...detail,
-      });
-    },
-    [sendUiEvent],
-  );
-
-  const clearLoginTimer = useCallback(() => {
-    if (loginTimerRef.current) clearTimeout(loginTimerRef.current);
-    loginTimerRef.current = null;
-  }, []);
-
-  useEffect(() => clearLoginTimer, [clearLoginTimer]);
-
-  const failLogin = useCallback(
-    (message: string) => {
-      clearLoginTimer();
-      loginPendingRef.current = false;
-      loginSubmittedRef.current = false;
-      sendUiEvent("birchstreet:login-result", { success: false, error: message });
-      log("error", message, { host: portalHost });
-    },
-    [clearLoginTimer, log, portalHost, sendUiEvent],
-  );
-
-  const submitLogin = useCallback(
-    (credentials: Credentials) => {
-      credentialsRef.current = credentials;
-      loginPendingRef.current = true;
-      loginSubmittedRef.current = false;
-      clearLoginTimer();
-      log("info", "Submitting BirchStreet login", { host: portalHost });
-      portal.current?.injectJavaScript(portalStateScript(false));
-      portal.current?.injectJavaScript(loginScript(credentials.loginID, credentials.password));
-      loginTimerRef.current = setTimeout(() => {
-        if (loginPendingRef.current) {
-          failLogin("BirchStreet login timed out. Check the activity log and try again.");
-        }
-      }, 60000);
-    },
-    [clearLoginTimer, failLogin, log, portalHost],
-  );
-
-  const sendEntriesToUi = useCallback(
-    (entries: PortalEntry[]) => {
-      sendUiEvent("birchstreet:order-sheet-entries", {
-        entries: entries.map((entry) => entry.label),
-      });
-    },
-    [sendUiEvent],
-  );
 
   const handleUiMessage = useCallback(
     (event: WebViewMessageEvent) => {
-      let message: BridgeMessage;
+      let message: Record<string, unknown>;
       try {
         message = JSON.parse(event.nativeEvent.data);
       } catch {
-        log("error", "The app sent an unreadable bridge message");
         return;
       }
-
-      const detail = message.detail ?? {};
       switch (message.type) {
-        case "birchstreet:login":
-          submitLogin({
-            loginID: String(detail.loginID ?? ""),
-            password: String(detail.password ?? ""),
-          });
-          break;
-        case "birchstreet:logout":
-          credentialsRef.current = null;
-          loginPendingRef.current = false;
-          loginSubmittedRef.current = false;
-          clearLoginTimer();
-          setPortalVisible(false);
-          portal.current?.injectJavaScript(portalLogoutScript);
-          log("info", "Signed out of the mobile interface");
-          portal.current?.injectJavaScript(`
-            try {
-              localStorage.clear();
-              sessionStorage.clear();
-              location.href = ${JSON.stringify(portalUrl(portalHost))};
-            } catch (error) {}
-            true;
-          `);
-          break;
-        case "birchstreet:open-document":
-          {
-            const section = String(detail.section) as "requests" | "orders";
-            const documentNumber = String(detail.documentNumber ?? "");
-            setPortalTitle(documentNumber || "BirchStreet document");
-            setPortalLoading(true);
-            setPortalVisible(true);
-            portal.current?.injectJavaScript(openDocumentScript(section, documentNumber));
-            portal.current?.injectJavaScript(mobilePortalScript);
+        case "config": {
+          const url = String(message.loginUrl || DEFAULT_LOGIN_URL);
+          if (!portalUrlRef.current) {
+            portalUrlRef.current = url;
+            setPortalUrl(url);
           }
           break;
-        case "birchstreet:request-document-actions":
-          portal.current?.injectJavaScript(
-            discoverDocumentActionsScript(
-              String(detail.section) as "requests" | "orders",
-              String(detail.documentNumber ?? ""),
-            ),
-          );
+        }
+        case "navigate":
+          setSurface(null);
+          openPortal(String(message.url || DEFAULT_LOGIN_URL));
           break;
-        case "birchstreet:refresh":
-          {
-            const section = String(detail.section ?? "");
-            const previousSearch = lastSearchRef.current[section];
-            const previousGrid = lastGridRef.current[section];
-            log("info", "Refreshing live BirchStreet results", { section });
-            if (previousGrid) {
-              portal.current?.injectJavaScript(gridOperationScript(previousGrid));
-            } else if (previousSearch) {
-              portal.current?.injectJavaScript(searchPortalScript(previousSearch));
-            } else {
-              portal.current?.reload();
-            }
-          }
+        case "request": {
+          const command: Outgoing = {
+            id: String(message.id),
+            op: String(message.op),
+            args: (message.args as Record<string, unknown>) || {},
+            supersede: message.supersede ? String(message.supersede) : undefined,
+            acked: false,
+          };
+          if (!IMMEDIATE_OPS.has(command.op)) outbox.current.set(command.id, command);
+          sendToAgent(command);
           break;
-        case "birchstreet:sync":
-          log("info", "Requested BirchStreet synchronization", {
-            list: String(detail.list ?? ""),
-          });
-          portal.current?.injectJavaScript(portalMonitorScript);
+        }
+        case "show-portal":
+          setSurface({ mode: "page", title: "BirchStreet", loading: false, depth: 0 });
           break;
-        case "birchstreet:search":
-          {
-            const searchRequest: PortalSearchRequest = {
-              section: String(detail.section) as PortalSearchRequest["section"],
-              view: String(detail.view ?? ""),
-              column: String(detail.column ?? ""),
-              query: String(detail.query ?? ""),
-              entry: String(detail.entry ?? ""),
-              executeSearch: detail.executeSearch !== false,
-              autoSearchEmpty: detail.autoSearchEmpty === true,
-            };
-            lastSearchRef.current[searchRequest.section] = searchRequest;
-            log("info", "Started live BirchStreet search", {
-              section: searchRequest.section,
-              view: searchRequest.view,
-              column: searchRequest.column,
-              query: searchRequest.query,
-            });
-            portal.current?.injectJavaScript(searchPortalScript(searchRequest));
-          }
-          break;
-        case "birchstreet:paginate":
-          {
-            const section = String(detail.section) as "requests" | "orders";
-            const direction = String(detail.direction) as "previous" | "next";
-            log("info", `Loading ${direction} BirchStreet page`, { section });
-            portal.current?.injectJavaScript(paginatePortalScript(section, direction));
-          }
-          break;
-        case "birchstreet:document-action":
-          {
-            const section = String(detail.section) as "requests" | "orders";
-            const documentNumber = String(detail.documentNumber ?? "");
-            const action = String(detail.action ?? "");
-            log("info", `Opening live ${action}`, { section, documentNumber });
-            setPortalTitle(`${documentNumber} · ${action}`);
-            setPortalLoading(true);
-            setPortalVisible(true);
-            portal.current?.injectJavaScript(documentActionScript(section, documentNumber, action));
-            portal.current?.injectJavaScript(mobilePortalScript);
-          }
-          break;
-        case "birchstreet:close-portal-surface":
-          setPortalVisible(false);
-          setPortalLoading(false);
-          break;
-        case "birchstreet:portal-back":
-          portal.current?.goBack();
-          break;
-        case "birchstreet:request-selectize-options":
-          {
-            const kind = String(detail.kind) as "inventory" | "orderSheet";
-            const tab = kind === "inventory" ? "Inventory" : "Order Sheet";
-            portal.current?.injectJavaScript(openPortalTabScript(tab));
-            portal.current?.injectJavaScript(selectizeOptionsScript(kind));
-          }
-          break;
-        case "birchstreet:select-selectize-option":
-          {
-            const kind = String(detail.kind) as "inventory" | "orderSheet";
-            portal.current?.injectJavaScript(
-              selectSelectizeOptionScript(
-                kind,
-                String(detail.value ?? ""),
-                String(detail.label ?? ""),
-              ),
-            );
-          }
-          break;
-        case "birchstreet:grid-search":
-        case "birchstreet:grid-clear-filter":
-          {
-            const gridRequest = {
-              section: String(detail.section) as "items" | "orderList",
-              entryValue: String(detail.entryValue ?? ""),
-              entryLabel: String(detail.entryLabel ?? ""),
-              column: String(detail.column ?? "Part #"),
-              query: String(detail.query ?? ""),
-              clear: message.type === "birchstreet:grid-clear-filter",
-            };
-            lastGridRef.current[gridRequest.section] = gridRequest;
-            portal.current?.injectJavaScript(gridOperationScript(gridRequest));
-          }
-          break;
-        case "birchstreet:request-order-sheet-entries":
-          log("info", "Loading Order Sheet entries");
-          portal.current?.injectJavaScript(openPortalTabScript("Order Sheet"));
-          setTimeout(() => portal.current?.injectJavaScript(extractOrderEntriesScript), 1800);
-          break;
-        case "birchstreet:select-order-sheet-entry":
-          log("info", "Selected Order Sheet entry", { entry: String(detail.entry ?? "") });
-          portal.current?.injectJavaScript(selectOrderEntryScript(String(detail.entry ?? "")));
-          setTimeout(() => {
-            const request: PortalSearchRequest = {
-              section: "orderList",
-              entry: String(detail.entry ?? ""),
-              executeSearch: false,
-            };
-            lastSearchRef.current.orderList = request;
-            portal.current?.injectJavaScript(searchPortalScript(request));
-          }, 2200);
-          break;
-        case "birchstreet:print-with-details":
-          log("info", "Opening Print w/Details", {
-            documentNumber: String(detail.documentNumber ?? ""),
-          });
-          portal.current?.injectJavaScript(printDetailsScript(String(detail.documentNumber ?? "")));
+        case "exit":
+          BackHandler.exitApp();
           break;
       }
     },
-    [clearLoginTimer, log, portalHost, submitLogin],
+    [openPortal, sendToAgent],
   );
 
   const handlePortalMessage = useCallback(
     (event: WebViewMessageEvent) => {
-      sendUiEvent("birchstreet:activity");
-      try {
-        const message = JSON.parse(event.nativeEvent.data) as {
-          type: string;
-          detail?: Record<string, unknown>;
-        };
-        const detail = message.detail ?? {};
-        switch (message.type) {
-          case "portal:login-submitted":
-            loginSubmittedRef.current = true;
-            log("info", "BirchStreet accepted the login form submission", {
-              host: portalHost,
-            });
-            break;
-          case "portal:authenticated": {
-            const user = (detail.user ?? {}) as PortalUser;
-            const wasPending = loginPendingRef.current;
-            clearLoginTimer();
-            loginPendingRef.current = false;
-            loginSubmittedRef.current = false;
-            if (wasPending) {
-              sendUiEvent("birchstreet:login-result", { success: true, user, raw: detail.raw });
-            }
-            log("info", `Authenticated as ${user.name || "BirchStreet user"}`, {
-              account: user.account ?? "",
-              host: portalHost,
-            });
-            break;
-          }
-          case "portal:login-failed":
-            if (loginPendingRef.current) {
-              failLogin(String(detail.message ?? "BirchStreet login failed."));
-            }
-            break;
-          case "portal:order-sheet-entries":
-            sendEntriesToUi((detail.entries as PortalEntry[]) ?? []);
-            log("info", "Loaded Order Sheet entries", {
-              count: Array.isArray(detail.entries) ? detail.entries.length : 0,
-            });
-            break;
-          case "portal:selectize-options":
-            sendUiEvent("birchstreet:selectize-options", detail);
-            break;
-          case "portal:selectize-selected":
-            {
-              const section = String(detail.kind) === "inventory" ? "items" : "orderList";
-              const request = {
-                section,
-                entryValue: String(detail.value ?? ""),
-                entryLabel: String(detail.label ?? ""),
-              };
-              lastSearchRef.current[section] = {
-                section: section as PortalSearchRequest["section"],
-                entry: String(detail.label ?? ""),
-                executeSearch: false,
-              };
-              lastGridRef.current[section] = {
-                section: section as "items" | "orderList",
-                entryValue: request.entryValue,
-                entryLabel: request.entryLabel,
-              };
-              portal.current?.injectJavaScript(
-                gridOperationScript({
-                  section: section as "items" | "orderList",
-                  entryValue: request.entryValue,
-                  entryLabel: request.entryLabel,
-                }),
-              );
-            }
-            break;
-          case "portal:document-actions":
-            sendUiEvent("birchstreet:document-actions", detail);
-            break;
-          case "portal:surface-ready":
-            setPortalLoading(false);
-            portal.current?.injectJavaScript(mobilePortalScript);
-            sendUiEvent("birchstreet:portal-surface-status", { open: true, ...detail });
-            break;
-          case "portal:surface-error":
-            setPortalLoading(false);
-            setPortalVisible(false);
-            sendUiEvent("birchstreet:search-error", {
-              section: String(detail.section ?? ""),
-              message: String(detail.message ?? "Unable to open the live BirchStreet page"),
-            });
-            log("error", String(detail.message ?? "Unable to open the live BirchStreet page"));
-            break;
-          case "portal:search-results":
-            sendUiEvent("birchstreet:search-results", detail);
-            log("info", "BirchStreet search completed", {
-              section: String(detail.section ?? ""),
-              count: Number(detail.count ?? 0),
-            });
-            break;
-          case "portal:search-status":
-            sendUiEvent("birchstreet:search-status", detail);
-            break;
-          case "portal:search-error":
-            sendUiEvent("birchstreet:search-error", detail);
-            log("error", String(detail.message ?? "BirchStreet search failed"), {
-              section: String(detail.section ?? ""),
-            });
-            break;
-          case "portal:pagination-ready":
-            {
-              const section = String(detail.section);
-              const previous = lastSearchRef.current[section];
-              if (previous) {
-                portal.current?.injectJavaScript(
-                  searchPortalScript({ ...previous, executeSearch: false }),
-                );
-              }
-            }
-            break;
-          case "portal:log":
-            log(
-              detail.level === "error" ? "error" : detail.level === "warn" ? "warn" : "info",
-              String(detail.message ?? "Portal event"),
-              { url: String(detail.url ?? "") },
-            );
-            break;
+      const message = parsePortalMessage(event.nativeEvent.data);
+      if (!message) return;
+      const { bsx: _marker, ...forward } = message;
+      switch (message.type) {
+        case "ack": {
+          const entry = outbox.current.get(String(message.id));
+          if (entry) entry.acked = true;
+          return;
         }
-      } catch {
-        log("error", "Received an unreadable message from BirchStreet");
+        case "result":
+          outbox.current.delete(String(message.id));
+          break;
+        case "ready":
+          // A fresh page: send again whatever the previous page never received.
+          outbox.current.forEach((entry) => {
+            if (!entry.acked) sendToAgent(entry);
+          });
+          if (message.page === "login" && surfaceRef.current) setSurface(null);
+          break;
+        case "event": {
+          const name = String(message.name || "");
+          if (name.startsWith("popup-")) {
+            const count = Number(message.count || 0);
+            const top = (message.top || message.popup || {}) as PopupInfo;
+            if (name === "popup-close" && count === 0) {
+              setSurface((current) => (current?.mode === "popup" ? null : current));
+            } else if (count > 0) {
+              setSurface({
+                mode: "popup",
+                title: top.title || top.name || "BirchStreet",
+                loading: !!top.loading,
+                depth: count,
+              });
+            }
+          }
+          break;
+        }
       }
+      toUi(forward);
     },
-    [clearLoginTimer, failLogin, log, portalHost, sendEntriesToUi, sendUiEvent],
+    [sendToAgent, toUi],
   );
 
+  const injectAgent = useCallback(() => {
+    portal.current?.injectJavaScript(portalAgentScript);
+  }, []);
+
+  const visible = !!surface;
+  const portalFrame = visible
+    ? [styles.surface, { paddingBottom: insets.bottom + keyboard }]
+    : [styles.hiddenPortal, { width: PORTAL_DESKTOP_WIDTH, height: Math.max(height, 900) }];
+
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={styles.root}>
       <StatusBar style="light" />
-      <WebView
-        ref={ui}
-        source={{ html: embeddedWebApp, baseUrl: "https://app.local" }}
-        style={styles.ui}
-        injectedJavaScriptBeforeContentLoaded={uiBridgeScript}
-        onMessage={handleUiMessage}
-        onError={(event) =>
-          log("error", "Mobile interface WebView error", {
-            description: event.nativeEvent.description,
-          })
-        }
-        javaScriptEnabled
-        domStorageEnabled
-        originWhitelist={["*"]}
-        allowsBackForwardNavigationGestures
-        overScrollMode="never"
-      />
       <View
-        pointerEvents={portalVisible ? "auto" : "none"}
-        style={[styles.portalContainer, portalVisible && styles.portalContainerVisible]}
-        onTouchStart={() => sendUiEvent("birchstreet:activity")}
+        style={portalFrame}
+        pointerEvents={visible ? "auto" : "none"}
+        onTouchStart={() => native("activity")}
       >
-        {portalVisible && (
-          <View style={styles.portalToolbar}>
-            <TouchableOpacity
-              disabled={!portalCanGoBack}
-              onPress={() => portal.current?.goBack()}
-              style={[styles.portalToolbarButton, !portalCanGoBack && styles.portalToolbarDisabled]}
-            >
-              <Text style={styles.portalToolbarButtonText}>Back</Text>
-            </TouchableOpacity>
-            <Text numberOfLines={1} style={styles.portalToolbarTitle}>
-              {portalTitle}
-            </Text>
-            {portalLoading && <ActivityIndicator color="#31B6A6" size="small" />}
-            <TouchableOpacity
-              onPress={() => {
-                setPortalVisible(false);
-                setPortalLoading(false);
-                sendUiEvent("birchstreet:portal-surface-status", { open: false });
-              }}
-              style={styles.portalToolbarButton}
-            >
-              <Text style={styles.portalToolbarButtonText}>Close</Text>
-            </TouchableOpacity>
+        {visible && (
+          <View style={[styles.toolbar, { paddingTop: insets.top + 6 }]}>
+            <Pressable onPress={backSurface} style={styles.toolbarButton} hitSlop={8}>
+              <Text style={styles.toolbarButtonText}>Back</Text>
+            </Pressable>
+            <View style={styles.toolbarTitleWrap}>
+              {surface?.loading && <ActivityIndicator color={AQUA} size="small" />}
+              <Text numberOfLines={1} style={styles.toolbarTitle}>
+                {surface?.loading ? "Loading…" : surface?.title}
+              </Text>
+            </View>
+            <Pressable onPress={closeSurface} style={styles.toolbarButton} hitSlop={8}>
+              <Text style={styles.toolbarButtonText}>{surface && surface.depth > 1 ? "Close all" : "Close"}</Text>
+            </Pressable>
           </View>
         )}
+        {portalUrl && (
+          <WebView
+            ref={portal}
+            source={{ uri: portalUrl }}
+            style={styles.portal}
+            userAgent={DESKTOP_USER_AGENT}
+            injectedJavaScript={portalAgentScript}
+            onLoadStart={(event) => {
+              // The whole BirchStreet page is navigating (login, logout, session
+              // end). Commands that already started cannot finish on that page.
+              outbox.current.forEach((entry, id) => {
+                if (!entry.acked || entry.op === "login" || entry.op === "logout") return;
+                outbox.current.delete(id);
+                toUi({ type: "result", id, ok: false, error: "BirchStreet reloaded the page. Please try again." });
+              });
+              native("load-start", { url: event.nativeEvent.url });
+            }}
+            onLoadEnd={injectAgent}
+            onMessage={handlePortalMessage}
+            onError={(event) =>
+              native("error", {
+                message: `BirchStreet could not load: ${event.nativeEvent.description}`,
+                url: event.nativeEvent.url,
+              })
+            }
+            onHttpError={(event) =>
+              native("error", {
+                message: `BirchStreet answered ${event.nativeEvent.statusCode}`,
+                url: event.nativeEvent.url,
+              })
+            }
+            onRenderProcessGone={() => {
+              native("error", { message: "The BirchStreet page stopped. It is being restarted." });
+              portal.current?.reload();
+            }}
+            onShouldStartLoadWithRequest={(request) => {
+              if (/^(https?|about|data|blob|javascript):/i.test(request.url)) return true;
+              Linking.openURL(request.url).catch(() => undefined);
+              return false;
+            }}
+            // Windows BirchStreet opens are shown inside the app (see portal-agent.js);
+            // anything that still asks for a new window opens in the in-app viewer.
+            setSupportMultipleWindows
+            onOpenWindow={(event) => setFallbackUrl(event.nativeEvent.targetUrl)}
+            javaScriptEnabled
+            javaScriptCanOpenWindowsAutomatically
+            domStorageEnabled
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled
+            cacheEnabled
+            scalesPageToFit={false}
+            setBuiltInZoomControls
+            setDisplayZoomControls={false}
+            textZoom={100}
+            mixedContentMode="compatibility"
+            originWhitelist={["*"]}
+            overScrollMode="never"
+          />
+        )}
+      </View>
+      <View
+        style={[styles.uiWrap, { paddingBottom: keyboard }, visible && styles.behind]}
+        pointerEvents={visible ? "none" : "auto"}
+      >
         <WebView
-          ref={portal}
-          key={portalHost}
-          source={{ uri: portalUrl(portalHost) }}
-          injectedJavaScript={portalMonitorScript}
-          onMessage={handlePortalMessage}
-          onTouchStart={() => sendUiEvent("birchstreet:activity")}
-          onLoadStart={(event) => {
-            if (portalVisible) setPortalLoading(true);
-            log("info", "BirchStreet page loading", { url: event.nativeEvent.url });
-          }}
-          onLoadEnd={(event) => {
-            log("info", "BirchStreet page loaded", { url: event.nativeEvent.url });
-            portal.current?.injectJavaScript(portalMonitorScript);
-            portal.current?.injectJavaScript(portalStateScript(loginSubmittedRef.current));
-            if (portalVisible) {
-              portal.current?.injectJavaScript(mobilePortalScript);
-              setPortalLoading(false);
-            }
-            const credentials = credentialsRef.current;
-            if (credentials && loginPendingRef.current && !loginSubmittedRef.current) {
-              portal.current?.injectJavaScript(
-                loginScript(credentials.loginID, credentials.password),
-              );
-            }
-          }}
-          onNavigationStateChange={(state) => {
-            setPortalCanGoBack(state.canGoBack);
-            try {
-              const hostname = new URL(state.url).hostname;
-              if (/^app\d+\.birchstreetsystems\.com$/i.test(hostname)) {
-                log("info", "BirchStreet portal host active", { host: hostname });
-              }
-            } catch {}
-          }}
-          onError={(event) => {
-            const reason = event.nativeEvent.description || "network error";
-            log("error", "BirchStreet WebView error", { host: portalHost, reason });
-            if (loginPendingRef.current) failLogin(`BirchStreet could not load: ${reason}`);
-          }}
-          onHttpError={(event) => {
-            log("error", "BirchStreet HTTP error", {
-              statusCode: event.nativeEvent.statusCode,
-              url: event.nativeEvent.url,
-            });
+          ref={ui}
+          source={{ html: embeddedWebApp, baseUrl: "https://app.local" }}
+          style={styles.ui}
+          injectedJavaScriptBeforeContentLoaded={uiInsetsScript(insets.top, insets.bottom)}
+          onLoadEnd={() => ui.current?.injectJavaScript(uiInsetsScript(insets.top, insets.bottom))}
+          onMessage={handleUiMessage}
+          onShouldStartLoadWithRequest={(request) => {
+            if (/^(https:\/\/app\.local|about:|data:|blob:)/i.test(request.url)) return true;
+            Linking.openURL(request.url).catch(() => undefined);
+            return false;
           }}
           javaScriptEnabled
           domStorageEnabled
-          sharedCookiesEnabled
-          thirdPartyCookiesEnabled
-          setSupportMultipleWindows={false}
-          originWhitelist={["https://*"]}
+          originWhitelist={["*"]}
+          textZoom={100}
+          overScrollMode="never"
         />
       </View>
-    </SafeAreaView>
+      {fallbackUrl && (
+        <View style={[styles.surface, styles.fallback, { paddingBottom: insets.bottom + keyboard }]}>
+          <View style={[styles.toolbar, { paddingTop: insets.top + 6 }]}>
+            <View style={styles.toolbarButton} />
+            <View style={styles.toolbarTitleWrap}>
+              <Text numberOfLines={1} style={styles.toolbarTitle}>
+                BirchStreet window
+              </Text>
+            </View>
+            <Pressable onPress={() => setFallbackUrl(null)} style={styles.toolbarButton} hitSlop={8}>
+              <Text style={styles.toolbarButtonText}>Close</Text>
+            </Pressable>
+          </View>
+          <WebView
+            source={{ uri: fallbackUrl }}
+            style={styles.portal}
+            userAgent={DESKTOP_USER_AGENT}
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled
+            domStorageEnabled
+            javaScriptEnabled
+            setSupportMultipleWindows={false}
+            setBuiltInZoomControls
+            setDisplayZoomControls={false}
+            originWhitelist={["*"]}
+          />
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#0D1A2D",
+    backgroundColor: NAVY,
+    overflow: "hidden",
+  },
+  // The BirchStreet page always stays loaded behind the interface, laid out
+  // at desktop width so its screens behave like they do in Chrome.
+  hiddenPortal: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    zIndex: 0,
+  },
+  surface: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 3,
+    elevation: 3,
+    backgroundColor: "#F4F6F5",
+  },
+  fallback: {
+    zIndex: 4,
+    elevation: 4,
+  },
+  portal: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+  },
+  uiWrap: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2,
+    elevation: 2,
+  },
+  behind: {
+    zIndex: 1,
+    elevation: 1,
   },
   ui: {
     flex: 1,
     backgroundColor: "#F4F6F5",
   },
-  portalContainer: {
-    position: "absolute",
-    width: 1,
-    height: 1,
-    left: -10,
-    bottom: 0,
-    opacity: 0.01,
-    overflow: "hidden",
-  },
-  portalContainerVisible: {
-    width: "100%",
-    height: "100%",
-    left: 0,
-    bottom: 0,
-    opacity: 1,
-    backgroundColor: "#F4F6F5",
-    zIndex: 20,
-  },
-  portalToolbar: {
-    height: 52,
+  toolbar: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 10,
-    backgroundColor: "#0D1A2D",
+    paddingHorizontal: 8,
+    paddingBottom: 8,
+    backgroundColor: NAVY,
   },
-  portalToolbarButton: {
-    minWidth: 54,
-    minHeight: 36,
+  toolbarButton: {
+    minWidth: 72,
+    minHeight: 40,
+    paddingHorizontal: 10,
+    borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
+    backgroundColor: "rgba(255,255,255,0.08)",
   },
-  portalToolbarDisabled: {
-    opacity: 0.35,
-  },
-  portalToolbarButtonText: {
+  toolbarButtonText: {
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "700",
   },
-  portalToolbarTitle: {
+  toolbarTitleWrap: {
     flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  toolbarTitle: {
+    flexShrink: 1,
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "700",
     textAlign: "center",
   },

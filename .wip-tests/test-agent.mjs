@@ -232,6 +232,18 @@ try {
   const row = grid.rows.find((r) => r.cells["Part #"] === part);
   assert(row && row.cells.Quantity === "4", "grid shows quantity 4");
 
+  console.log("15b. in-page BirchStreet dialog is reported and answered");
+  list = await cmd("listLoad", { key: "req", view: "All My REQ's" });
+  const delNumber = list.rows[1].cells.REQ_NUMBER;
+  res = await cmd("listAction", { key: "req", row: { number: delNumber, index: 1 }, action: { id: "DELETE_REQ", label: "Delete REQ" } });
+  assert(res.outcome === "dialog" && res.dialog.text.includes(delNumber) && res.dialog.buttons.join() === "Yes,No" && res.dialog.title === "Delete REQ", "dialog reported " + JSON.stringify(res.dialog));
+  res = await cmd("listDialog", { key: "req", label: "No" });
+  assert(res.outcome === "done" && res.list.rows.length === list.rows.length, "No closes the dialog without reload: " + res.outcome);
+  res = await cmd("listAction", { key: "req", row: { number: delNumber, index: 1 }, action: { id: "DELETE_REQ", label: "Delete REQ" } });
+  res = await cmd("listDialog", { key: "req", label: "Yes" });
+  const deleted = await page.evaluate(() => window.__deleted);
+  assert(res.outcome === "reload" && deleted === delNumber && res.list.view.label === "All My REQ's", "Yes pressed in BirchStreet: " + res.outcome + " " + deleted);
+
   console.log("16. state is kept when switching back");
   list = await cmd("listRead", { key: "req" });
   assert(list.view.label === "All My REQ's", "REQ tab still on " + list.view.label);

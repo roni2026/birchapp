@@ -393,7 +393,8 @@ function ApprovalPOHist() { ApprovalREQHist(); }
 function ApprovalHist() { ApprovalREQHist(); }
 function LinkToDocument(el) { window.open('ItemMaint.jsp?Row=' + el.id); }
 function DocSubmit() { top.__lastSubmitted = selectedNumber(); go(P); }
-function Receive() {} function Attachment() {} function CopyREQ() {} function DeleteREQ() {} function ShowHistory() {}
+function Receive() {} function Attachment() {} function CopyREQ() {} function ShowHistory() {}
+function DeleteREQ() { var n = selectedNumber(); var d = document.createElement('div'); d.className = 'ui-dialog ui-widget'; d.setAttribute('role', 'dialog'); d.style.cssText = 'position:absolute;left:200px;top:80px;width:360px;background:#fff;border:1px solid #888;z-index:50'; d.innerHTML = '<div class="ui-dialog-titlebar"><span class="ui-dialog-title">Delete REQ</span><button class="ui-dialog-titlebar-close">x</button></div><div class="ui-dialog-content">Do you want to delete ' + n + '?</div><div class="ui-dialog-buttonpane"><button id="dlgYes">Yes</button><button id="dlgNo">No</button></div>'; document.body.appendChild(d); d.querySelector('#dlgYes').onclick = function () { top.__deleted = n; d.parentNode.removeChild(d); go(P); }; d.querySelector('#dlgNo').onclick = function () { d.parentNode.removeChild(d); }; d.querySelector('.ui-dialog-titlebar-close').onclick = function () { d.parentNode.removeChild(d); }; }
 function ApproveDoc() {} function DisapproveDoc() {} function ItemRequest() {} function AddToOS() {}
 </script></body></html>`;
 }

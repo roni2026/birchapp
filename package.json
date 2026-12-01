@@ -1,6 +1,6 @@
 {
   "name": "outrigger-birchstreet",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.3",
@@ -11,7 +11,8 @@
     "android": "pnpm prepare:expo && expo start --android",
     "web:build": "vite build",
     "web:embed": "node scripts/embed-web-app.mjs",
-    "prepare:expo": "pnpm web:build && pnpm web:embed",
+    "agent:embed": "node scripts/embed-portal-agent.mjs",
+    "prepare:expo": "pnpm web:build && pnpm web:embed && pnpm agent:embed",
     "build": "pnpm prepare:expo && expo export --platform android --output-dir expo-dist",
     "doctor": "expo-doctor",
     "eas-build-post-install": "pnpm prepare:expo",
@@ -24,6 +25,7 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
+    "react-native-safe-area-context": "~5.6.2",
     "react-native-webview": "13.15.0"
   },
   "devDependencies": {

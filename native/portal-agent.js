@@ -21,7 +21,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 8;
+  var VERSION = 9;
   var root = window;
   try {
     if (window.top && window.top !== window) root = window.top;
@@ -782,12 +782,14 @@
     "color:#0d1a2d!important;font:700 14px/1.2 Roboto,Arial,sans-serif!important;width:auto!important;height:auto!important;",
     "box-shadow:0 1px 2px rgba(13,26,45,.08)!important;text-shadow:none!important}",
     "img[src*='calendar.gif'],img[src*='zoom.gif'],img[src*='QuickView']{width:30px!important;height:30px!important;padding:5px!important;vertical-align:middle}",
-    ".bsx-toolbar{position:sticky!important;top:-14px!important;z-index:50!important;display:flex!important;flex-wrap:wrap;gap:4px;",
-    "margin:-14px -12px 12px!important;padding:10px 8px!important;background:rgba(244,246,245,.97)!important;",
-    "border-bottom:1px solid #dfe5e8!important;left:auto!important;width:auto!important;height:auto!important}",
+    ".bsx-toolbar{position:sticky!important;top:-14px!important;z-index:50!important;display:flex!important;flex-wrap:nowrap!important;",
+    "gap:4px;align-items:center;overflow-x:auto!important;margin:-14px -12px 12px!important;padding:8px!important;background:#f4f6f5!important;",
+    "border-bottom:1px solid #dfe5e8!important;left:auto!important;width:auto!important;height:auto!important;max-width:none!important;",
+    "scrollbar-width:none}",
+    ".bsx-toolbar::-webkit-scrollbar{display:none}",
     ".bsx-toolbar table,.bsx-toolbar tbody,.bsx-toolbar tr,.bsx-toolbar td{display:contents!important}",
     ".bsx-toolbar br{display:none}",
-    ".bsx-toolbar button,.bsx-toolbar input[type=button]{flex:1 1 auto}",
+    ".bsx-toolbar button,.bsx-toolbar input[type=button],.bsx-toolbar input[type=submit]{flex:0 0 auto!important;white-space:nowrap}",
     ".bsx-card{display:block!important;background:#fff!important;border:1px solid #e1e7ea!important;border-radius:18px!important;",
     "padding:14px!important;margin:0 0 12px!important;box-shadow:0 1px 3px rgba(13,26,45,.05)}",
     ".bsx-doc table.bsx-stack,.bsx-doc table.bsx-stack>tbody,.bsx-doc table.bsx-stack>tbody>tr,",
@@ -802,6 +804,7 @@
     ".bsx-item h4{margin:4px 0 2px!important;font-size:15px!important;line-height:1.3}",
     ".bsx-item p{margin:0;color:#5d6b75;font-size:13px}",
     ".bsx-item dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 0}",
+    ".bsx-item dl div{min-width:0}",
     ".bsx-item dt{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#7a8893;margin:0}",
     ".bsx-item dd{margin:0;font-weight:700;font-size:14px}",
     ".bsx-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}",
@@ -823,11 +826,18 @@
     ".bsx-scroll>table th,.bsx-scroll>table .navColHead,.bsx-scroll>table .navColHeadC,.bsx-scroll>table .navColHeadR{",
     "background:#0d1a2d!important;color:#fff!important;position:sticky;top:0;font-size:12px!important}",
     ".bsx-scroll>table input[type=text]{min-width:84px;width:84px!important}",
-    ".bsx-form td.Captions,.bsx-form td.bsx-label{display:block!important;width:auto!important;padding:12px 2px 4px!important;",
-    "font-weight:700!important;color:#41505c!important;font-size:13px!important;text-align:left!important}",
-    ".bsx-form td.Captions+td,.bsx-form td.bsx-label+td,.bsx-form td.bsx-field{display:block!important;width:auto!important;padding:0 2px 4px!important}",
-    ".bsx-form table{width:100%!important}",
-    ".bsx-form tr{display:block!important}",
+    ".bsx-form table,.bsx-form tbody{display:block!important;width:100%!important}",
+    ".bsx-form tr{display:flex!important;flex-wrap:wrap;align-items:center;gap:2px 6px;padding:2px 0}",
+    ".bsx-form tr[style*='display:none'],.bsx-form tr[style*='display: none'],.bsx-form table[style*='display: none'],",
+    ".bsx-form table[style*='display:none']{display:none!important}",
+    ".bsx-form td{display:block!important;width:auto!important;flex:0 0 auto;padding:0!important;text-align:left!important}",
+    ".bsx-form td.Captions,.bsx-form td.bsx-label{flex:1 0 100%;padding:10px 2px 2px!important;font-weight:700!important;",
+    "color:#41505c!important;font-size:13px!important}",
+    ".bsx-form td:has(input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button])),",
+    ".bsx-form td:has(select),.bsx-form td:has(textarea){flex:1 1 180px!important;min-width:0}",
+    ".bsx-form img.Flag,.bsx-form img[src*='empty.gif']{display:none!important}",
+    ".bsx-flow td{display:inline-block!important;width:auto!important;padding:2px 10px 2px 0!important;white-space:normal}",
+    ".bsx-flow td.CellHD:empty,.bsx-flow td[width='20']{display:none!important}",
     ".bsx-abs{position:relative!important;left:auto!important;top:auto!important;right:auto!important;width:auto!important;",
     "height:auto!important;max-height:none!important;overflow:visible!important}",
     ".ui-dialog{left:2vw!important;width:96vw!important;max-width:96vw!important}",
@@ -904,8 +914,10 @@
       }
       function field(dl, label, value) {
         if (!value) return;
-        dl.appendChild(el(doc, "dt", "", label));
-        dl.appendChild(el(doc, "dd", "", value));
+        var pair = el(doc, "div", "");
+        pair.appendChild(el(doc, "dt", "", label));
+        pair.appendChild(el(doc, "dd", "", value));
+        dl.appendChild(pair);
       }
       for (var i = headIndex + 1; i < rows.length; i++) {
         var row = rows[i];
@@ -1051,14 +1063,29 @@
   }
 
   function toolbarize(doc) {
-    var bar =
-      doc.querySelector("body > .noprint") ||
-      doc.querySelector(".noprint") ||
-      doc.getElementById("toolDiv") ||
-      doc.getElementById("buttonID");
-    if (bar && !bar.classList.contains("bsx-toolbar")) {
-      if (bar.querySelectorAll("button,input[type=button],input[type=submit]").length) bar.classList.add("bsx-toolbar");
+    if (doc.querySelector(".bsx-toolbar")) return;
+    var candidates = [
+      doc.querySelector("body > .noprint"),
+      doc.querySelector(".noprint"),
+      doc.getElementById("toolDiv"),
+      doc.getElementById("buttonID"),
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var bar = candidates[i];
+      if (bar && bar.querySelectorAll("button,input[type=button],input[type=submit]").length) {
+        bar.classList.add("bsx-toolbar");
+        return;
+      }
     }
+  }
+
+  // Header blocks made of label/value cells (Fulfill list) flow like text.
+  function flowInfoTables(doc) {
+    Array.prototype.forEach.call(doc.querySelectorAll("table"), function (table) {
+      if (table.__bsxDone || table.id === "dataTable" || /NavList/.test(table.className)) return;
+      if (table.querySelector("table")) return;
+      if (table.querySelector("td.CellHD, td.CellHeader, td.CellHD1")) table.classList.add("bsx-flow");
+    });
   }
 
   function formify(doc) {
@@ -1124,6 +1151,7 @@
       classifyDocTables(doc);
     } else {
       formify(doc);
+      flowInfoTables(doc);
       wrapWideTables(doc, kind === "fulfill-list");
     }
     return kind;
@@ -1721,6 +1749,127 @@
   }
 
   // Tick the row's radio button first, then press the BirchStreet button.
+  // BirchStreet sometimes asks a question in an in-page dialog (jQuery UI or the
+  // older #confirmDialog box) instead of a popup window. The page is hidden in the
+  // app, so the dialog is reported back and answered like a person would.
+  function inPopupDocument(doc) {
+    var win = doc && doc.defaultView;
+    for (var depth = 0; win && depth < 8; depth++) {
+      var frame = null;
+      try {
+        frame = win.frameElement;
+      } catch (error) {
+        return false;
+      }
+      if (!frame) return false;
+      if (frame.hasAttribute("data-bsx-popup")) return true;
+      win = frame.ownerDocument.defaultView;
+    }
+    return false;
+  }
+
+  function pageDialogs() {
+    var found = [];
+    allDocuments().forEach(function (doc) {
+      if (inPopupDocument(doc)) return;
+      var nodes = [];
+      try {
+        nodes = doc.querySelectorAll(".ui-dialog, #confirmDialog");
+      } catch (error) {}
+      Array.prototype.forEach.call(nodes, function (node) {
+        if (isShown(node) && found.indexOf(node) === -1) found.push(node);
+      });
+    });
+    return found;
+  }
+
+  function describeDialog(node) {
+    var title = node.querySelector(".ui-dialog-title");
+    var content = node.querySelector(".ui-dialog-content") || node;
+    var buttons = [];
+    Array.prototype.forEach.call(node.querySelectorAll("button, input[type=button], input[type=submit]"), function (button) {
+      if (button.classList.contains("ui-dialog-titlebar-close")) return;
+      var label = norm(button.textContent || button.value);
+      if (label && isShown(button) && buttons.indexOf(label) === -1) buttons.push(label);
+    });
+    var clone = content.cloneNode(true);
+    Array.prototype.forEach.call(
+      clone.querySelectorAll("button, input, select, script, style, .ui-dialog-buttonpane, .ui-dialog-titlebar"),
+      function (element) {
+        element.parentNode.removeChild(element);
+      },
+    );
+    return {
+      title: norm(title ? title.textContent : ""),
+      text: norm(clone.textContent).slice(0, 800),
+      buttons: buttons,
+      closable: !!node.querySelector(".ui-dialog-titlebar-close"),
+      form: !!content.querySelector("input:not([type=hidden]):not([type=button]):not([type=submit]), select, textarea, .ag-root"),
+    };
+  }
+
+  // Wait to see what the press did: a popup window, a reloaded list, a dialog,
+  // or nothing visible.
+  async function awaitOutcome(ctx, before, timeout) {
+    var outcome = await waitFor(
+      function () {
+        if (popups.length > before.popups) return "popup";
+        var dialogs = pageDialogs();
+        for (var i = 0; i < dialogs.length; i++) if (before.dialogs.indexOf(dialogs[i]) === -1) return "dialog";
+        if (before.doc) {
+          var current = ctx.doc();
+          if (current !== before.doc) return "reload";
+          if (current && listSignature(current) !== before.sig) return "reload";
+        }
+        return false;
+      },
+      timeout || 4500,
+      100,
+      "Action",
+    ).catch(function () {
+      return "done";
+    });
+    var result = { outcome: outcome, popups: popups.length };
+    if (outcome === "dialog") {
+      var shown = pageDialogs().filter(function (node) {
+        return before.dialogs.indexOf(node) === -1;
+      });
+      result.dialog = describeDialog(shown[shown.length - 1]);
+    }
+    return result;
+  }
+
+  function outcomeBaseline(ctx, withList) {
+    var doc = withList ? ctx.doc() : null;
+    return { popups: popups.length, dialogs: pageDialogs(), doc: doc, sig: doc ? listSignature(doc) : "" };
+  }
+
+  async function answerDialog(ctx, args, withList, step) {
+    var dialogs = pageDialogs();
+    var dialog = dialogs[dialogs.length - 1];
+    if (!dialog) throw new Error("The BirchStreet question is no longer open");
+    var control = null;
+    if (args.label === "__close") {
+      control = dialog.querySelector(".ui-dialog-titlebar-close");
+    } else {
+      var buttons = dialog.querySelectorAll("button, input[type=button], input[type=submit]");
+      for (var i = 0; i < buttons.length; i++) {
+        if (lower(buttons[i].textContent || buttons[i].value) === lower(args.label) && isShown(buttons[i])) control = buttons[i];
+      }
+    }
+    if (!control) throw new Error('"' + args.label + '" is not in the BirchStreet dialog');
+    var before = outcomeBaseline(ctx, withList);
+    before.dialogs = before.dialogs.filter(function (node) {
+      return node !== dialog;
+    });
+    patchAllWindows();
+    if (step) step("Pressing " + (args.label === "__close" ? "Close" : args.label) + " in BirchStreet…");
+    click(control);
+    var result = await awaitOutcome(ctx, before, 4500);
+    if (result.outcome === "reload") await waitListReload(ctx.frame, before.doc, before.sig, 2000, step);
+    return result;
+  }
+
   async function runListAction(ctx, args, step) {
     var doc = ctx.doc();
     var action = args.action || defaultOpenAction(listType(doc), doc);
@@ -1729,28 +1878,14 @@
     var control = action.rowLink ? row.querySelector("span.NavListHyperLinks, a") : findButton(doc, action);
     if (!control) throw new Error('"' + action.label + '" is not available on this BirchStreet page');
     if (control.disabled) throw new Error('"' + action.label + '" is disabled in BirchStreet for this document');
-    var beforeDoc = doc;
-    var beforeSig = listSignature(doc);
-    var popupCount = popups.length;
+    var before = outcomeBaseline(ctx, true);
     patchAllWindows();
     if (step) step("Pressing " + action.label + " in BirchStreet…");
     click(control);
-    var outcome = await waitFor(
-      function () {
-        if (popups.length > popupCount) return "popup";
-        var current = ctx.doc();
-        if (current !== beforeDoc) return "reload";
-        if (current && listSignature(current) !== beforeSig) return "reload";
-        return false;
-      },
-      4500,
-      100,
-      "Action",
-    ).catch(function () {
-      return "done";
-    });
-    if (outcome === "reload") await waitListReload(ctx.frame, beforeDoc, beforeSig, 2000, step);
-    return { outcome: outcome, popups: popups.length, list: outcome === "reload" ? readList(ctx.doc()) : null };
+    var result = await awaitOutcome(ctx, before, 4500);
+    if (result.outcome === "reload") await waitListReload(ctx.frame, before.doc, before.sig, 2000, step);
+    result.list = result.outcome === "reload" ? readList(ctx.doc()) : null;
+    return result;
   }
 
   // ---------------------------------------------------------------------------
@@ -2291,6 +2426,24 @@
     return null;
   }
 
+  // Scroll the grid like a person until the part's row is drawn.
+  async function scrollToPart(doc, part) {
+    var viewport = doc.querySelector(".ag-body-viewport");
+    if (!viewport) return null;
+    viewport.scrollTop = 0;
+    fire(viewport, "scroll");
+    await sleep(120);
+    for (var guard = 0; guard < 600; guard++) {
+      var row = rowByPart(doc, part);
+      if (row) return row;
+      if (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2) break;
+      viewport.scrollTop += Math.max(120, Math.floor(viewport.clientHeight * 0.8));
+      fire(viewport, "scroll");
+      await sleep(70);
+    }
+    return rowByPart(doc, part);
+  }
+
   async function revealColumn(doc, colId) {
     var header = doc.querySelector('.ag-header-cell[col-id="' + colId + '"]');
     if (!header) return;
@@ -2312,8 +2465,13 @@
     var qtyHeader = headerCell(doc, "Quantity");
     if (!headerCell(doc, "Part #") || !qtyHeader) throw new Error("This BirchStreet grid has no Part # / Quantity columns");
     var qtyColId = qtyHeader.getAttribute("col-id");
+    var usedFilter = false;
     if (!rowByPart(doc, args.part)) {
-      await applyColumnFilter(ctx, "Part #", String(args.part), step);
+      if (step) step("Scrolling to Part # " + args.part + "…");
+      if (!(await scrollToPart(doc, args.part))) {
+        await applyColumnFilter(ctx, "Part #", String(args.part), step);
+        usedFilter = true;
+      }
     }
     var wanted = String(args.quantity);
     for (var attempt = 1; attempt <= 3; attempt++) {
@@ -2379,7 +2537,7 @@
       ).catch(function () {
         return false;
       });
-      if (ok) return { ok: true };
+      if (ok) return { ok: true, filtered: usedFilter };
     }
     throw new Error("BirchStreet did not accept the quantity for Part # " + args.part);
   }
@@ -2430,8 +2588,10 @@
 
     listLoad: async function (args, step) {
       var ctx = await listContext(args.key, step);
-      if (args.view) {
-        await selectView(ctx, args.view, step);
+      var view = args.view;
+      if (view && args.optionalView && !matchOption(ctx.doc().getElementById("dropdownMultiPanels"), view)) view = null;
+      if (view) {
+        await selectView(ctx, view, step);
         // "If I select All REQ's the result becomes empty and I have to put 0
         // in the search box and click the search button."
         if (args.autoZero && navRows(listTable(ctx.doc())).length === 0) {
@@ -2444,6 +2604,15 @@
 
     listRead: async function (args, step) {
       var ctx = await listContext(args.key, step);
+      return readList(ctx.doc());
+    },
+
+    // Picking a search field such as Status turns BirchStreet's search box into
+    // a dropdown; return the page so the app can show the same choices.
+    listField: async function (args, step) {
+      var ctx = await listContext(args.key, step);
+      if (step) step("Choosing the search field in BirchStreet…");
+      await setSearchField(ctx, args.field, false);
       return readList(ctx.doc());
     },
 
@@ -2503,6 +2672,13 @@
     listAction: async function (args, step) {
       var ctx = await listContext(args.key, step);
       return runListAction(ctx, args, step);
+    },
+
+    listDialog: async function (args, step) {
+      var ctx = await listContext(args.key, step);
+      var result = await answerDialog(ctx, args, true, step);
+      result.list = readList(ctx.doc());
+      return result;
     },
 
     gridRead: async function (args, step) {
@@ -2636,21 +2812,18 @@
         }
       }
       if (!button) throw new Error('"' + (args.label || args.id) + '" is not available in BirchStreet');
-      var count = popups.length;
+      var before = outcomeBaseline(ctx, false);
       patchAllWindows();
       if (step) step("Pressing " + norm(button.textContent) + " in BirchStreet…");
       click(button);
-      var outcome = await waitFor(
-        function () {
-          return popups.length > count ? "popup" : false;
-        },
-        4000,
-        100,
-        "Button",
-      ).catch(function () {
-        return "done";
-      });
-      return { outcome: outcome };
+      return awaitOutcome(ctx, before, 4500);
+    },
+
+    gridDialog: async function (args, step) {
+      var ctx = await gridContext(args.key, step);
+      var result = await answerDialog(ctx, args, false, step);
+      if (result.outcome === "done") result.grid = await readGrid(ctx);
+      return result;
     },
 
     popupBack: async function () {

@@ -1,0 +1,1 @@
+{"name":"mockbs","private":true,"type":"module","dependencies":{"ag-grid-community":"25.3.0","jquery":"3.7.1","puppeteer-core":"^24.43.1","selectize":"0.12.6"}}
