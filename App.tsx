@@ -5,9 +5,11 @@ import WebView, { WebViewMessageEvent } from "react-native-webview";
 import { embeddedWebApp } from "./native/generatedWebApp";
 import {
   BridgeMessage,
+  documentActionScript,
   extractOrderEntriesScript,
   loginScript,
   openPortalTabScript,
+  paginatePortalScript,
   portalMonitorScript,
   portalStateScript,
   printDetailsScript,
@@ -32,6 +34,7 @@ type PortalSearchRequest = {
   column?: string;
   query?: string;
   entry?: string;
+  executeSearch?: boolean;
 };
 
 export default function App() {
@@ -169,6 +172,7 @@ export default function App() {
               column: String(detail.column ?? ""),
               query: String(detail.query ?? ""),
               entry: String(detail.entry ?? ""),
+              executeSearch: detail.executeSearch !== false,
             };
             lastSearchRef.current[searchRequest.section] = searchRequest;
             log("info", "Started live BirchStreet search", {
@@ -180,6 +184,23 @@ export default function App() {
             portal.current?.injectJavaScript(searchPortalScript(searchRequest));
           }
           break;
+        case "birchstreet:paginate":
+          {
+            const section = String(detail.section) as "requests" | "orders";
+            const direction = String(detail.direction) as "previous" | "next";
+            log("info", `Loading ${direction} BirchStreet page`, { section });
+            portal.current?.injectJavaScript(paginatePortalScript(section, direction));
+          }
+          break;
+        case "birchstreet:document-action":
+          {
+            const section = String(detail.section) as "requests" | "orders";
+            const documentNumber = String(detail.documentNumber ?? "");
+            const action = String(detail.action ?? "");
+            log("info", `Opening live ${action}`, { section, documentNumber });
+            portal.current?.injectJavaScript(documentActionScript(section, documentNumber, action));
+          }
+          break;
         case "birchstreet:request-order-sheet-entries":
           log("info", "Loading Order Sheet entries");
           portal.current?.injectJavaScript(openPortalTabScript("Order Sheet"));
@@ -188,6 +209,15 @@ export default function App() {
         case "birchstreet:select-order-sheet-entry":
           log("info", "Selected Order Sheet entry", { entry: String(detail.entry ?? "") });
           portal.current?.injectJavaScript(selectOrderEntryScript(String(detail.entry ?? "")));
+          setTimeout(() => {
+            const request: PortalSearchRequest = {
+              section: "orderList",
+              entry: String(detail.entry ?? ""),
+              executeSearch: false,
+            };
+            lastSearchRef.current.orderList = request;
+            portal.current?.injectJavaScript(searchPortalScript(request));
+          }, 2200);
           break;
         case "birchstreet:print-with-details":
           log("info", "Opening Print w/Details", {
@@ -266,6 +296,17 @@ export default function App() {
             log("error", String(detail.message ?? "BirchStreet search failed"), {
               section: String(detail.section ?? ""),
             });
+            break;
+          case "portal:pagination-ready":
+            {
+              const section = String(detail.section);
+              const previous = lastSearchRef.current[section];
+              if (previous) {
+                portal.current?.injectJavaScript(
+                  searchPortalScript({ ...previous, executeSearch: false }),
+                );
+              }
+            }
             break;
           case "portal:log":
             log(

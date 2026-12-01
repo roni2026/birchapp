@@ -61,6 +61,11 @@ type ItemRecord = {
   category: string;
   date: string;
 };
+type PageInfo = {
+  text: string;
+  current: number;
+  total: number;
+};
 type IconName =
   | "home"
   | "file"
@@ -225,6 +230,22 @@ const reqSearchColumns = [
   "Subject",
   "To location",
   "Type",
+];
+const reqStatusOptions = [
+  "New",
+  "Document generated",
+  "Buyer cancelled",
+  "Approved",
+  "Approved w/changes",
+  "Approval denied",
+  "Approval pending",
+  "Submitted",
+  "Awaiting fulfillment",
+  "Partially fulfilled",
+  "Completely fulfilled",
+  "Transfer Completed",
+  "Recalled",
+  "Closed",
 ];
 const poViews = [
   "My Last 30 Days PO's",
@@ -416,6 +437,86 @@ function triggerPrintWithDetails(type: "REQ" | "PO", documentNumber: string) {
     new CustomEvent("birchstreet:print-with-details", {
       detail: { type, documentNumber, action: "Print w/Details" },
     }),
+  );
+}
+
+function triggerDocumentAction(
+  section: "requests" | "orders",
+  documentNumber: string,
+  action: string,
+) {
+  window.dispatchEvent(
+    new CustomEvent("birchstreet:document-action", {
+      detail: { section, documentNumber, action },
+    }),
+  );
+}
+
+function Pagination({
+  section,
+  page,
+  loading,
+}: {
+  section: "requests" | "orders";
+  page: PageInfo;
+  loading: boolean;
+}) {
+  if (!page.text) return null;
+  const move = (direction: "previous" | "next") => {
+    window.dispatchEvent(
+      new CustomEvent("birchstreet:paginate", { detail: { section, direction } }),
+    );
+  };
+  return (
+    <nav className="pagination" aria-label={`${section} pages`}>
+      <button disabled={loading || page.current <= 1} onClick={() => move("previous")}>
+        <Icon name="next" size={14} /> Previous
+      </button>
+      <span>{page.text}</span>
+      <button disabled={loading || page.current >= page.total} onClick={() => move("next")}>
+        Next <Icon name="next" size={14} />
+      </button>
+    </nav>
+  );
+}
+
+function DocumentActions({
+  section,
+  documentNumber,
+  close,
+}: {
+  section: "requests" | "orders";
+  documentNumber: string;
+  close: () => void;
+}) {
+  const actions =
+    section === "requests"
+      ? ["Submit", "Print w/Details", "Header Update", "Attachments", "Approval Detail"]
+      : ["Submit", "Receive", "Print w/Details", "Header Update", "Attachments", "Approval Detail"];
+  return (
+    <div className="action-backdrop" onClick={close}>
+      <section className="document-actions" onClick={(event) => event.stopPropagation()}>
+        <small>LIVE BIRCHSTREET ACTIONS</small>
+        <h3>{documentNumber}</h3>
+        <div>
+          {actions.map((action) => (
+            <button
+              key={action}
+              onClick={() => {
+                triggerDocumentAction(section, documentNumber, action);
+                close();
+              }}
+            >
+              {action}
+              <Icon name="next" size={15} />
+            </button>
+          ))}
+        </div>
+        <button className="actions-cancel" onClick={close}>
+          Cancel
+        </button>
+      </section>
+    </div>
   );
 }
 
@@ -870,6 +971,7 @@ function FilterTools({
   setTo,
   extra,
   belowSearch,
+  queryOptions,
 }: {
   query: string;
   setQuery: (value: string) => void;
@@ -889,6 +991,7 @@ function FilterTools({
   setTo?: (value: string) => void;
   extra?: ReactNode;
   belowSearch?: ReactNode;
+  queryOptions?: string[];
 }) {
   const [expanded, setExpanded] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -916,16 +1019,30 @@ function FilterTools({
         </select>
         <div>
           <Icon name="search" size={18} />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") runSearch();
-            }}
-            placeholder="Enter Search Value"
-            disabled={searchDisabled}
-          />
+          {queryOptions?.length ? (
+            <select
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              disabled={searchDisabled}
+              aria-label="Search value"
+            >
+              <option value="">Select status</option>
+              {queryOptions.map((option) => (
+                <option key={option}>{option}</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") runSearch();
+              }}
+              placeholder="Enter Search Value"
+              disabled={searchDisabled}
+            />
+          )}
           <button
             className={`search-submit ${searching ? "loading" : ""}`}
             onClick={runSearch}
@@ -1025,16 +1142,21 @@ function Requests() {
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [column, setColumn] = useState("REQ number");
-  const [view, setView] = useState("All REQ's");
+  const [view, setView] = useState("All My REQ's");
   const [sort, setSort] = useState("date");
   const [direction, setDirection] = useState<"asc" | "desc">("desc");
   const [selectedDate, setSelectedDate] = useState("");
   const [selected, setSelected] = useState<ReqRecord | null>(null);
+  const [actionRecord, setActionRecord] = useState<ReqRecord | null>(null);
+  const [page, setPage] = useState<PageInfo>({ text: "", current: 1, total: 1 });
   useEffect(() => {
     const receive = (event: Event) => {
-      const detail = (event as CustomEvent<{ section?: string; records?: ReqRecord[] }>).detail;
+      const detail = (
+        event as CustomEvent<{ section?: string; records?: ReqRecord[]; page?: PageInfo }>
+      ).detail;
       if (detail?.section !== "requests") return;
       setRecords(Array.isArray(detail.records) ? detail.records : []);
+      if (detail.page) setPage(detail.page);
       setLoading(false);
       setSearchError("");
     };
@@ -1051,6 +1173,14 @@ function Requests() {
       window.removeEventListener("birchstreet:search-error", receiveError);
     };
   }, []);
+  useEffect(() => {
+    setLoading(true);
+    window.dispatchEvent(
+      new CustomEvent("birchstreet:search", {
+        detail: { section: "requests", view, executeSearch: false },
+      }),
+    );
+  }, [view]);
   const list = useMemo(
     () =>
       records
@@ -1089,8 +1219,12 @@ function Requests() {
             );
           }}
           column={column}
-          setColumn={setColumn}
+          setColumn={(value) => {
+            setColumn(value);
+            setQuery("");
+          }}
           columns={reqSearchColumns.map((label) => ({ value: label, label }))}
+          queryOptions={column === "Status" ? reqStatusOptions : undefined}
           sort={sort}
           setSort={setSort}
           sorts={[
@@ -1117,6 +1251,7 @@ function Requests() {
                 triggerPrintWithDetails("REQ", r.id);
                 setSelected(r);
               }}
+              onHold={() => setActionRecord(r)}
             />
           ))}
           {!list.length && (
@@ -1140,7 +1275,15 @@ function Requests() {
             </div>
           )}
         </div>
+        <Pagination section="requests" page={page} loading={loading} />
       </div>
+      {actionRecord && (
+        <DocumentActions
+          section="requests"
+          documentNumber={actionRecord.id}
+          close={() => setActionRecord(null)}
+        />
+      )}
     </>
   );
 }
@@ -1161,9 +1304,17 @@ function Doc({
   date,
   delivery,
   onOpen,
-}: (typeof reqs)[number] & { onOpen: () => void }) {
+  onHold,
+}: (typeof reqs)[number] & { onOpen: () => void; onHold: () => void }) {
   return (
-    <button className="doc result-card" onClick={onOpen}>
+    <button
+      className="doc result-card"
+      onClick={onOpen}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onHold();
+      }}
+    >
       <div>
         <small>{id}</small>
         <Pill status={status} tone={tone} />
@@ -1193,16 +1344,21 @@ function Orders() {
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [column, setColumn] = useState("PO number");
-  const [view, setView] = useState("All PO's");
+  const [view, setView] = useState("All My PO's");
   const [sort, setSort] = useState("date");
   const [direction, setDirection] = useState<"asc" | "desc">("desc");
   const [selectedDate, setSelectedDate] = useState("");
   const [selected, setSelected] = useState<PoRecord | null>(null);
+  const [actionRecord, setActionRecord] = useState<PoRecord | null>(null);
+  const [page, setPage] = useState<PageInfo>({ text: "", current: 1, total: 1 });
   useEffect(() => {
     const receive = (event: Event) => {
-      const detail = (event as CustomEvent<{ section?: string; records?: PoRecord[] }>).detail;
+      const detail = (
+        event as CustomEvent<{ section?: string; records?: PoRecord[]; page?: PageInfo }>
+      ).detail;
       if (detail?.section !== "orders") return;
       setRecords(Array.isArray(detail.records) ? detail.records : []);
+      if (detail.page) setPage(detail.page);
       setLoading(false);
       setSearchError("");
     };
@@ -1219,6 +1375,14 @@ function Orders() {
       window.removeEventListener("birchstreet:search-error", receiveError);
     };
   }, []);
+  useEffect(() => {
+    setLoading(true);
+    window.dispatchEvent(
+      new CustomEvent("birchstreet:search", {
+        detail: { section: "orders", view, executeSearch: false },
+      }),
+    );
+  }, [view]);
   const list = useMemo(
     () =>
       records
@@ -1284,6 +1448,10 @@ function Orders() {
                 triggerPrintWithDetails("PO", o.id);
                 setSelected(o);
               }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setActionRecord(o);
+              }}
             >
               <div>
                 <small>{o.id}</small>
@@ -1330,7 +1498,15 @@ function Orders() {
             </div>
           )}
         </div>
+        <Pagination section="orders" page={page} loading={loading} />
       </div>
+      {actionRecord && (
+        <DocumentActions
+          section="orders"
+          documentNumber={actionRecord.id}
+          close={() => setActionRecord(null)}
+        />
+      )}
     </>
   );
 }
@@ -1654,61 +1830,18 @@ function ItemList() {
 }
 
 function Inbox() {
-  const [mode, setMode] = useState("Inbox");
-  const messages = [
-    ["Inventory Transactions Report", "Your requested report is ready to view.", "16:07"],
-    ["REQ approved with changes", "REQ-MAM-000039827 · HK-S&J PO#22393", "07:26"],
-    ["Inventory Extension Report", "On Hand Quantity report completed.", "Yesterday"],
-  ];
   return (
     <>
       <Header title="Inbox & approvals" />
       <div className="content">
-        <div className="segments">
-          {["Inbox", "Approvals"].map((x) => (
-            <button className={mode === x ? "active" : ""} onClick={() => setMode(x)} key={x}>
-              {x} <i>3</i>
-            </button>
-          ))}
+        <div className="empty">
+          <Icon name="inbox" size={30} />
+          <b>No live inbox records loaded</b>
+          <small>
+            This screen intentionally shows no sample messages or approval controls. Use a REQ or PO
+            result’s live actions for approval details.
+          </small>
         </div>
-        {mode === "Inbox" ? (
-          <div className="messages">
-            {messages.map((m, i) => (
-              <button className={i < 2 ? "unread" : ""} key={m[0]}>
-                <i />
-                <span className="message-icon">
-                  <Icon name="inbox" />
-                </span>
-                <span>
-                  <b>{m[0]}</b>
-                  <small>{m[1]}</small>
-                </span>
-                <time>{m[2]}</time>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="stack approvals">
-            {reqs.map((r) => (
-              <article key={r.id}>
-                <div>
-                  <Pill status="Pending review" tone="amber" />
-                  <small>{r.id}</small>
-                </div>
-                <h3>{r.title}</h3>
-                <p>
-                  {r.area} · {r.amount}
-                </p>
-                <footer>
-                  <button>Disapprove</button>
-                  <button>
-                    <Icon name="check" size={16} /> Approve
-                  </button>
-                </footer>
-              </article>
-            ))}
-          </div>
-        )}
       </div>
     </>
   );
