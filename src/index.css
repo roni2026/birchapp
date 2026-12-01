@@ -1296,6 +1296,20 @@ header {
   font: 700 12px Manrope;
   margin-top: 9px;
 }
+.document-flags {
+  justify-content: flex-start !important;
+  gap: 6px;
+  margin-top: 7px;
+}
+.document-flags span {
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: #315c5b;
+  background: #edf6f4;
+  font-size: 7px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
 .doc p {
   display: flex;
   justify-content: space-between;

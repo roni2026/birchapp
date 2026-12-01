@@ -89,6 +89,22 @@ const portalHelpers = `
       account: norm(match ? match[2] : "")
     };
   }
+  function capturePopups() {
+    windows(window).forEach(function (target) {
+      try {
+        if (target.__outriggerPopupCapture) return;
+        target.__outriggerPopupCapture = true;
+        target.open = function (url) {
+          if (url) target.location.href = String(url);
+          post("portal:log", {
+            level: "info",
+            message: "Opened BirchStreet popup in the mobile portal surface"
+          });
+          return target;
+        };
+      } catch (error) {}
+    });
+  }
 `;
 
 export const portalMonitorScript = `
@@ -243,6 +259,22 @@ export function searchPortalScript(detail: SearchDetail) {
           if (text) return text;
         }
         return "";
+      }
+      function plainAfterAll(row, prefix) {
+        var cells = Array.prototype.slice.call(row.children || []);
+        var start = cells.findIndex(function (cell) {
+          return String(cell.id || "").indexOf(prefix) === 0;
+        });
+        return cells.slice(start + 1).filter(function (cell) {
+          return !cell.id && norm(cell.textContent);
+        }).map(function (cell) {
+          return norm(cell.textContent);
+        });
+      }
+      function hasIndicator(cell) {
+        if (!cell) return false;
+        var marker = norm(cell.getAttribute("value") || cell.textContent);
+        return !!(cell.querySelector("img") || (marker && marker !== "0"));
       }
       function dateValue(raw) {
         var text = norm(raw);
@@ -437,10 +469,17 @@ export function searchPortalScript(detail: SearchDetail) {
       function extract(doc) {
         if (request.section === "requests") {
           return rows(doc, "REQ_NUMBER").map(function (row) {
+            var afterSubject = plainAfterAll(row, "SUBJECT");
+            var attachment = row.querySelector('[id^="ATTACHMENT_COUNT"]');
+            var note = row.querySelector('[id^="NOTE_COUNT"]');
             return {
               id: value(row, "REQ_NUMBER"),
               title: value(row, "SUBJECT"),
-              area: plainAfter(row, "SUBJECT"),
+              area: afterSubject[0] || "",
+              fromLocation: afterSubject[1] || "",
+              toLocation: afterSubject[2] || "",
+              hasAttachment: hasIndicator(attachment),
+              hasNote: hasIndicator(note),
               amount: value(row, "TOTAL_LINE_HOME_AMT"),
               status: value(row, "STATUS"),
               tone: /approved|complete/i.test(value(row, "STATUS")) ? "green" :
@@ -741,6 +780,7 @@ export function documentActionScript(
       var prefix = ${safe(section === "requests" ? "REQ_NUMBER" : "PO_NUMBER")};
       var number = ${safe(documentNumber)};
       var action = ${safe(action)};
+      capturePopups();
       var doc = documents().find(function (entry) {
         return Array.prototype.some.call(entry.querySelectorAll('td[id^="' + prefix + '"]'), function (cell) {
           return norm(cell.textContent) === number;
@@ -801,9 +841,9 @@ export const mobilePortalScript = `
   (function () {
     ${portalHelpers}
     var css = \`
-      html,body{max-width:100%!important;min-width:0!important;overflow-x:auto!important}
+      html,body{max-width:100%!important;min-width:0!important;overflow-x:hidden!important}
       body{margin:0!important;padding:8px!important;font:14px/1.45 Arial,sans-serif!important;background:#f4f6f5!important;color:#172534!important}
-      table{max-width:100%!important} td,th{height:auto!important}
+      table{width:100%!important;max-width:100%!important;table-layout:fixed!important} td,th{height:auto!important;white-space:normal!important;word-break:break-word!important}
       input:not([type=hidden]),select,textarea,button{min-height:42px!important;max-width:100%!important;font-size:16px!important;box-sizing:border-box!important}
       input[type=radio],input[type=checkbox]{min-width:24px!important;min-height:24px!important}
       button,input[type=button],input[type=submit]{padding:8px 12px!important;margin:3px!important;border-radius:8px!important}
@@ -829,6 +869,7 @@ export const mobilePortalScript = `
       } catch (error) {}
     }
     function apply() {
+      capturePopups();
       documents().forEach(styleDoc);
     }
     apply();
@@ -845,6 +886,7 @@ export function openDocumentScript(section: "requests" | "orders", documentNumbe
       ${portalHelpers}
       var section = ${safe(section)};
       var number = ${safe(documentNumber)};
+      capturePopups();
       var prefix = section === "requests" ? "REQ_NUMBER" : "PO_NUMBER";
       var doc = documents().find(function (entry) {
         return Array.prototype.some.call(entry.querySelectorAll('td[id^="' + prefix + '"]'), function (cell) {
@@ -865,12 +907,14 @@ export function openDocumentScript(section: "requests" | "orders", documentNumbe
       var timer = setInterval(function () {
         attempts += 1;
         if (radio && !radio.checked && attempts < 50) return;
-        var control = section === "requests" ? doc.getElementById("Print2") : null;
+        var control = section === "requests"
+          ? doc.getElementById("Print2")
+          : doc.getElementById("Print/View");
         if (!control) {
           control = Array.prototype.find.call(doc.querySelectorAll("button,input[type='button']"), function (entry) {
             return section === "requests"
               ? /PrintREQ\\(true\\)/i.test(entry.getAttribute("onclick") || "")
-              : /PrintPODoc\\(true\\)/i.test(entry.getAttribute("onclick") || "");
+              : /PrintPODoc\\(false\\)/i.test(entry.getAttribute("onclick") || "");
           });
         }
         if (!control) {

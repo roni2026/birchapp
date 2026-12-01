@@ -29,6 +29,10 @@ type ReqRecord = {
   date: string;
   delivery: string;
   purchaseType: string;
+  fromLocation: string;
+  toLocation: string;
+  hasAttachment: boolean;
+  hasNote: boolean;
 };
 type PoRecord = {
   id: string;
@@ -447,13 +451,16 @@ function Pagination({
   section,
   page,
   loading,
+  beforeMove,
 }: {
   section: "requests" | "orders";
   page: PageInfo;
   loading: boolean;
+  beforeMove: () => void;
 }) {
   if (!page.text) return null;
   const move = (direction: "previous" | "next") => {
+    beforeMove();
     window.dispatchEvent(
       new CustomEvent("birchstreet:paginate", { detail: { section, direction } }),
     );
@@ -1028,6 +1035,7 @@ function Requests() {
   const [actionRecord, setActionRecord] = useState<ReqRecord | null>(null);
   const [actions, setActions] = useState<PortalAction[]>([]);
   const [page, setPage] = useState<PageInfo>({ text: "", current: 1, total: 1 });
+  const pendingNumberSearch = useRef<{ column: string; query: string } | null>(null);
   useEffect(() => {
     const receive = (event: Event) => {
       const detail = (
@@ -1067,6 +1075,24 @@ function Requests() {
   }, []);
   useEffect(() => {
     setLoading(true);
+    setRecords([]);
+    setSearchError("");
+    const pending = pendingNumberSearch.current;
+    if (pending && view === "All REQ's") {
+      pendingNumberSearch.current = null;
+      setAppliedQuery(pending.query);
+      window.dispatchEvent(
+        new CustomEvent("birchstreet:search", {
+          detail: {
+            section: "requests",
+            view,
+            column: pending.column,
+            query: pending.query,
+          },
+        }),
+      );
+      return;
+    }
     window.dispatchEvent(
       new CustomEvent("birchstreet:search", {
         detail: {
@@ -1104,10 +1130,15 @@ function Requests() {
           setQuery={setQuery}
           onSearch={() => {
             if (!query.trim() || loading) return;
-            setAppliedQuery(query);
             setLoading(true);
             setSearchError("");
             setRecords([]);
+            if (column === "REQ number" && view !== "All REQ's") {
+              pendingNumberSearch.current = { column, query: query.trim() };
+              setView("All REQ's");
+              return;
+            }
+            setAppliedQuery(query);
             window.dispatchEvent(
               new CustomEvent("birchstreet:search", {
                 detail: { section: "requests", view, column, query: query.trim() },
@@ -1182,7 +1213,16 @@ function Requests() {
             </div>
           )}
         </div>
-        <Pagination section="requests" page={page} loading={loading} />
+        <Pagination
+          section="requests"
+          page={page}
+          loading={loading}
+          beforeMove={() => {
+            setLoading(true);
+            setRecords([]);
+            setSearchError("");
+          }}
+        />
       </div>
       {actionRecord && (
         <DocumentActions
@@ -1211,6 +1251,9 @@ function Doc({
   tone,
   date,
   delivery,
+  fromLocation,
+  hasAttachment,
+  hasNote,
   onOpen,
   onHold,
 }: ReqRecord & { onOpen: () => void; onHold: () => void }) {
@@ -1230,6 +1273,12 @@ function Doc({
       <h3>
         {purchaseType} - {title}
       </h3>
+      {(hasAttachment || hasNote) && (
+        <p className="document-flags">
+          {hasAttachment && <span>Attachment</span>}
+          {hasNote && <span>Note</span>}
+        </p>
+      )}
       <footer>
         <span>
           <small>REQ DATE</small>
@@ -1239,6 +1288,12 @@ function Doc({
           <small>DELIVERY DATE</small>
           <b>{formatDate(delivery)}</b>
         </span>
+        {fromLocation && (
+          <span>
+            <small>FROM</small>
+            <b>{fromLocation}</b>
+          </span>
+        )}
         <Icon name="next" />
       </footer>
     </button>
@@ -1298,6 +1353,8 @@ function Orders() {
   }, []);
   useEffect(() => {
     setLoading(true);
+    setRecords([]);
+    setSearchError("");
     window.dispatchEvent(
       new CustomEvent("birchstreet:search", {
         detail: {
@@ -1432,7 +1489,16 @@ function Orders() {
             </div>
           )}
         </div>
-        <Pagination section="orders" page={page} loading={loading} />
+        <Pagination
+          section="orders"
+          page={page}
+          loading={loading}
+          beforeMove={() => {
+            setLoading(true);
+            setRecords([]);
+            setSearchError("");
+          }}
+        />
       </div>
       {actionRecord && (
         <DocumentActions
@@ -1931,7 +1997,7 @@ function More({ exit, user }: { exit: () => void; user: PortalUser }) {
         <button className="exit" onClick={exit}>
           <Icon name="logout" /> Sign out
         </button>
-        <p className="version">Outrigger Birchstreet · Version 1.0.5</p>
+        <p className="version">Outrigger Birchstreet · Version 1.0.6</p>
       </div>
     </>
   );

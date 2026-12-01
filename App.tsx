@@ -32,11 +32,6 @@ import {
   uiBridgeScript,
 } from "./native/bridge";
 
-const FALLBACK_PORTAL_HOSTS = Array.from(
-  { length: 12 },
-  (_, index) => `app${String(index + 1).padStart(2, "0")}`,
-);
-const PORTAL_HOSTS = ["app03", ...FALLBACK_PORTAL_HOSTS.filter((host) => host !== "app03")];
 const portalUrl = (host: string) =>
   `https://${host}.birchstreetsystems.com/j4/login.jsp?subscriberID=458&businessModelID=undefined`;
 
@@ -74,7 +69,7 @@ export default function App() {
       }
     >
   >({});
-  const [hostIndex, setHostIndex] = useState(0);
+  const [portalHost, setPortalHost] = useState("app03");
   const [portalVisible, setPortalVisible] = useState(false);
   const [portalLoading, setPortalLoading] = useState(false);
   const [portalTitle, setPortalTitle] = useState("BirchStreet");
@@ -114,9 +109,9 @@ export default function App() {
       loginPendingRef.current = false;
       loginSubmittedRef.current = false;
       sendUiEvent("birchstreet:login-result", { success: false, error: message });
-      log("error", message, { host: PORTAL_HOSTS[hostIndex] });
+      log("error", message, { host: portalHost });
     },
-    [clearLoginTimer, hostIndex, log, sendUiEvent],
+    [clearLoginTimer, log, portalHost, sendUiEvent],
   );
 
   const submitLogin = useCallback(
@@ -125,7 +120,7 @@ export default function App() {
       loginPendingRef.current = true;
       loginSubmittedRef.current = false;
       clearLoginTimer();
-      log("info", "Submitting BirchStreet login", { host: PORTAL_HOSTS[hostIndex] });
+      log("info", "Submitting BirchStreet login", { host: portalHost });
       portal.current?.injectJavaScript(portalStateScript(false));
       portal.current?.injectJavaScript(loginScript(credentials.loginID, credentials.password));
       loginTimerRef.current = setTimeout(() => {
@@ -134,7 +129,7 @@ export default function App() {
         }
       }, 60000);
     },
-    [clearLoginTimer, failLogin, hostIndex, log],
+    [clearLoginTimer, failLogin, log, portalHost],
   );
 
   const sendEntriesToUi = useCallback(
@@ -161,8 +156,9 @@ export default function App() {
         case "birchstreet:preferred-host":
           {
             const host = String(detail.host ?? "").replace(/\.birchstreetsystems\.com$/i, "");
-            const index = PORTAL_HOSTS.indexOf(host);
-            if (index >= 0 && index !== hostIndex && !loginPendingRef.current) setHostIndex(index);
+            if (/^app\d+$/i.test(host) && host !== portalHost && !loginPendingRef.current) {
+              setPortalHost(host.toLowerCase());
+            }
           }
           break;
         case "birchstreet:login":
@@ -183,7 +179,7 @@ export default function App() {
             try {
               localStorage.clear();
               sessionStorage.clear();
-              location.href = ${JSON.stringify(portalUrl(PORTAL_HOSTS[hostIndex]))};
+              location.href = ${JSON.stringify(portalUrl(portalHost))};
             } catch (error) {}
             true;
           `);
@@ -338,11 +334,12 @@ export default function App() {
           break;
       }
     },
-    [clearLoginTimer, hostIndex, log, submitLogin],
+    [clearLoginTimer, log, portalHost, submitLogin],
   );
 
   const handlePortalMessage = useCallback(
     (event: WebViewMessageEvent) => {
+      sendUiEvent("birchstreet:activity");
       try {
         const message = JSON.parse(event.nativeEvent.data) as {
           type: string;
@@ -353,7 +350,7 @@ export default function App() {
           case "portal:login-submitted":
             loginSubmittedRef.current = true;
             log("info", "BirchStreet accepted the login form submission", {
-              host: PORTAL_HOSTS[hostIndex],
+              host: portalHost,
             });
             break;
           case "portal:authenticated": {
@@ -373,23 +370,13 @@ export default function App() {
             } catch {}
             log("info", `Authenticated as ${user.name || "BirchStreet user"}`, {
               account: user.account ?? "",
-              host: PORTAL_HOSTS[hostIndex],
+              host: portalHost,
             });
             break;
           }
           case "portal:login-failed":
             if (loginPendingRef.current) {
-              if (hostIndex < PORTAL_HOSTS.length - 1) {
-                const nextHost = PORTAL_HOSTS[hostIndex + 1];
-                loginSubmittedRef.current = false;
-                log(
-                  "warn",
-                  `Login was not confirmed on ${PORTAL_HOSTS[hostIndex]}; trying ${nextHost}`,
-                );
-                setHostIndex(hostIndex + 1);
-              } else {
-                failLogin(String(detail.message ?? "BirchStreet login failed."));
-              }
+              failLogin(String(detail.message ?? "BirchStreet login failed."));
             }
             break;
           case "portal:order-sheet-entries":
@@ -484,19 +471,7 @@ export default function App() {
         log("error", "Received an unreadable message from BirchStreet");
       }
     },
-    [clearLoginTimer, failLogin, hostIndex, log, sendEntriesToUi, sendUiEvent],
-  );
-
-  const tryNextHost = useCallback(
-    (reason: string) => {
-      const nextIndex = (hostIndex + 1) % PORTAL_HOSTS.length;
-      log("warn", `Portal ${PORTAL_HOSTS[hostIndex]} failed; trying ${PORTAL_HOSTS[nextIndex]}`, {
-        reason,
-      });
-      loginSubmittedRef.current = false;
-      setHostIndex(nextIndex);
-    },
-    [hostIndex, log],
+    [clearLoginTimer, failLogin, log, portalHost, sendEntriesToUi, sendUiEvent],
   );
 
   return (
@@ -551,10 +526,11 @@ export default function App() {
         )}
         <WebView
           ref={portal}
-          key={PORTAL_HOSTS[hostIndex]}
-          source={{ uri: portalUrl(PORTAL_HOSTS[hostIndex]) }}
+          key={portalHost}
+          source={{ uri: portalUrl(portalHost) }}
           injectedJavaScript={portalMonitorScript}
           onMessage={handlePortalMessage}
+          onTouchStart={() => sendUiEvent("birchstreet:activity")}
           onLoadStart={(event) => {
             if (portalVisible) setPortalLoading(true);
             log("info", "BirchStreet page loading", { url: event.nativeEvent.url });
@@ -583,15 +559,16 @@ export default function App() {
               }
             } catch {}
           }}
-          onError={(event) => tryNextHost(event.nativeEvent.description || "network error")}
+          onError={(event) => {
+            const reason = event.nativeEvent.description || "network error";
+            log("error", "BirchStreet WebView error", { host: portalHost, reason });
+            if (loginPendingRef.current) failLogin(`BirchStreet could not load: ${reason}`);
+          }}
           onHttpError={(event) => {
             log("error", "BirchStreet HTTP error", {
               statusCode: event.nativeEvent.statusCode,
               url: event.nativeEvent.url,
             });
-            if (event.nativeEvent.statusCode >= 500) {
-              tryNextHost(`HTTP ${event.nativeEvent.statusCode}`);
-            }
           }}
           javaScriptEnabled
           domStorageEnabled
