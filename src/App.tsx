@@ -1251,7 +1251,10 @@ function Doc({
   tone,
   date,
   delivery,
+  area,
+  amount,
   fromLocation,
+  toLocation,
   hasAttachment,
   hasNote,
   onOpen,
@@ -1279,6 +1282,28 @@ function Doc({
           {hasNote && <span>Note</span>}
         </p>
       )}
+      {(area || fromLocation || toLocation) && (
+        <div className="request-meta">
+          {area && (
+            <span>
+              <small>DEPARTMENT</small>
+              <b>{area}</b>
+            </span>
+          )}
+          {fromLocation && (
+            <span>
+              <small>FROM</small>
+              <b>{fromLocation}</b>
+            </span>
+          )}
+          {toLocation && (
+            <span>
+              <small>TO</small>
+              <b>{toLocation}</b>
+            </span>
+          )}
+        </div>
+      )}
       <footer>
         <span>
           <small>REQ DATE</small>
@@ -1288,10 +1313,10 @@ function Doc({
           <small>DELIVERY DATE</small>
           <b>{formatDate(delivery)}</b>
         </span>
-        {fromLocation && (
+        {amount && (
           <span>
-            <small>FROM</small>
-            <b>{fromLocation}</b>
+            <small>TOTAL</small>
+            <b>{amount}</b>
           </span>
         )}
         <Icon name="next" />
@@ -1582,6 +1607,7 @@ function OrderList() {
                 setAppliedQuery("");
                 setRecords([]);
                 setSearchError("");
+                setLoading(Boolean(nextEntry));
                 window.dispatchEvent(
                   new CustomEvent("birchstreet:select-selectize-option", {
                     detail: {
@@ -1630,11 +1656,10 @@ function OrderList() {
           columns={[
             { value: "Part #", label: "Part #" },
             { value: "Description", label: "Description" },
-            { value: "uom", label: "Req UOM" },
-            { value: "quantity", label: "Quantity" },
-            { value: "source", label: "Source type" },
-            { value: "location", label: "Storeroom" },
-            { value: "category", label: "Category name" },
+            { value: "Req UOM", label: "Req UOM" },
+            { value: "Quantity", label: "Quantity" },
+            { value: "Source type", label: "Source type" },
+            { value: "Category name", label: "Category name" },
           ]}
           sort={sort}
           setSort={setSort}
@@ -1679,7 +1704,9 @@ function OrderList() {
         )}
         {entry && !appliedQuery && (
           <p className="order-instruction">
-            Live rows load after selection. Enter a Search Value to filter the BirchStreet grid.
+            {loading
+              ? "Loading the live BirchStreet Order Sheet…"
+              : "Live rows are loaded. Enter a Search Value to filter the BirchStreet grid."}
           </p>
         )}
         <ListHead text={`${list.length} order list items`} />
@@ -1997,7 +2024,7 @@ function More({ exit, user }: { exit: () => void; user: PortalUser }) {
         <button className="exit" onClick={exit}>
           <Icon name="logout" /> Sign out
         </button>
-        <p className="version">Outrigger Birchstreet · Version 1.0.6</p>
+        <p className="version">Outrigger Birchstreet · Version 1.0.7</p>
       </div>
     </>
   );
@@ -2323,12 +2350,7 @@ export default function App() {
         "Select";
       writeLog("info", `${label}: ${target.options[target.selectedIndex]?.text || target.value}`);
     };
-    const savePortalHost = (event: Event) => {
-      const host = (event as CustomEvent<{ host?: string }>).detail?.host;
-      if (host) localStorage.setItem("outrigger-portal-host", host);
-    };
     window.addEventListener("birchstreet:log", receiveLog);
-    window.addEventListener("birchstreet:portal-host", savePortalHost);
     window.addEventListener("error", captureError);
     window.addEventListener("unhandledrejection", captureRejection);
     document.addEventListener("click", captureClick, true);
@@ -2336,7 +2358,6 @@ export default function App() {
     writeLog("info", "Mobile interface started");
     return () => {
       window.removeEventListener("birchstreet:log", receiveLog);
-      window.removeEventListener("birchstreet:portal-host", savePortalHost);
       window.removeEventListener("error", captureError);
       window.removeEventListener("unhandledrejection", captureRejection);
       document.removeEventListener("click", captureClick, true);

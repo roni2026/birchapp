@@ -34,17 +34,6 @@ export const uiBridgeScript = `
         }));
       });
     });
-    setTimeout(function () {
-      try {
-        var preferredHost = localStorage.getItem("outrigger-portal-host");
-        if (preferredHost) {
-          window.ReactNativeWebView.postMessage(JSON.stringify({
-            type: "birchstreet:preferred-host",
-            detail: { host: preferredHost }
-          }));
-        }
-      } catch (error) {}
-    }, 0);
     true;
   })();
 `;

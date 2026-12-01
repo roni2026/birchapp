@@ -69,7 +69,7 @@ export default function App() {
       }
     >
   >({});
-  const [portalHost, setPortalHost] = useState("app03");
+  const portalHost = "app03";
   const [portalVisible, setPortalVisible] = useState(false);
   const [portalLoading, setPortalLoading] = useState(false);
   const [portalTitle, setPortalTitle] = useState("BirchStreet");
@@ -153,14 +153,6 @@ export default function App() {
 
       const detail = message.detail ?? {};
       switch (message.type) {
-        case "birchstreet:preferred-host":
-          {
-            const host = String(detail.host ?? "").replace(/\.birchstreetsystems\.com$/i, "");
-            if (/^app\d+$/i.test(host) && host !== portalHost && !loginPendingRef.current) {
-              setPortalHost(host.toLowerCase());
-            }
-          }
-          break;
         case "birchstreet:login":
           submitLogin({
             loginID: String(detail.loginID ?? ""),
@@ -362,12 +354,6 @@ export default function App() {
             if (wasPending) {
               sendUiEvent("birchstreet:login-result", { success: true, user, raw: detail.raw });
             }
-            try {
-              const hostname = new URL(String(detail.url ?? "")).hostname;
-              if (/^app\d+\.birchstreetsystems\.com$/i.test(hostname)) {
-                sendUiEvent("birchstreet:portal-host", { host: hostname });
-              }
-            } catch {}
             log("info", `Authenticated as ${user.name || "BirchStreet user"}`, {
               account: user.account ?? "",
               host: portalHost,

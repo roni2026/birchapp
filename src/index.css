@@ -1310,6 +1310,34 @@ header {
   font-weight: 800;
   text-transform: uppercase;
 }
+.doc > .request-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+}
+.request-meta span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: #f5f7f7;
+}
+.request-meta small {
+  color: #89949c;
+  font-size: 6px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+.request-meta b {
+  overflow: hidden;
+  margin-top: 2px;
+  color: #30404c;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .doc p {
   display: flex;
   justify-content: space-between;
