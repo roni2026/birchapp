@@ -214,6 +214,7 @@ type SearchDetail = {
   query?: string;
   entry?: string;
   executeSearch?: boolean;
+  autoSearchEmpty?: boolean;
 };
 
 export function searchPortalScript(detail: SearchDetail) {
@@ -371,13 +372,6 @@ export function searchPortalScript(detail: SearchDetail) {
           });
         }
         button.click();
-        if (frameWindow && typeof frameWindow.DoQuickSearchDataType === "function") {
-          setTimeout(function () {
-            try {
-              if (snapshot(doc) === beforeSnapshot) frameWindow.DoQuickSearchDataType(button);
-            } catch (error) {}
-          }, 800);
-        }
         return "search";
       }
       function findGridDoc() {
@@ -532,10 +526,33 @@ export function searchPortalScript(detail: SearchDetail) {
             return;
           }
           var changed = doc !== originalDoc || snapshot(doc) !== beforeSnapshot;
-          if (
-            (phase === "searching" && (changed || Date.now() - started > 7000)) ||
-            (phase === "extracting" && Date.now() - started > 900)
-          ) {
+          if (phase === "extracting" && Date.now() - started > 900) {
+            var extracted = extract(doc);
+            if (request.autoSearchEmpty && extracted.length === 0) {
+              request.query = request.query || "0";
+              request.column = request.section === "requests" ? "REQ number" : "PO number";
+              request.executeSearch = true;
+              beforeSnapshot = snapshot(doc);
+              originalDoc = doc;
+              configureAndSearch(doc);
+              phase = "searching";
+              started = Date.now();
+              post("portal:log", {
+                level: "info",
+                message: "Panel was empty; searched BirchStreet with value 0"
+              });
+              return;
+            }
+            clearInterval(timer);
+            finish("portal:search-results", {
+              section: request.section,
+              records: extracted,
+              count: extracted.length,
+              page: pageInfo(doc)
+            });
+            return;
+          }
+          if (phase === "searching" && (changed || Date.now() - started > 7000)) {
             clearInterval(timer);
             var result = extract(doc);
             finish("portal:search-results", {
@@ -739,7 +756,10 @@ export function documentActionScript(
       var row = cell && cell.closest("tr");
       var radio = row && row.querySelector('input[type="radio"][id^="RB"]');
       if (radio) radio.click();
-      setTimeout(function () {
+      var attempts = 0;
+      var timer = setInterval(function () {
+        attempts += 1;
+        if (radio && !radio.checked && attempts < 50) return;
         var ids = {
           "Submit": ${safe(section === "requests" ? "SubmitREQ" : "SubmitPO")},
           "Print w/Details": "Print2",
@@ -764,12 +784,14 @@ export function documentActionScript(
           });
         }
         if (control) {
+          clearInterval(timer);
           control.click();
           post("portal:log", { level: "info", message: action + " opened for " + number });
-        } else {
+        } else if (attempts >= 50) {
+          clearInterval(timer);
           post("portal:log", { level: "error", message: action + " is not available for " + number });
         }
-      }, 200);
+      }, 100);
       true;
     })();
   `;
@@ -839,7 +861,10 @@ export function openDocumentScript(section: "requests" | "orders", documentNumbe
       var row = cell.closest("tr");
       var radio = row && row.querySelector('input[type="radio"][id^="RB"]');
       if (radio) radio.click();
-      setTimeout(function () {
+      var attempts = 0;
+      var timer = setInterval(function () {
+        attempts += 1;
+        if (radio && !radio.checked && attempts < 50) return;
         var control = section === "requests" ? doc.getElementById("Print2") : null;
         if (!control) {
           control = Array.prototype.find.call(doc.querySelectorAll("button,input[type='button']"), function (entry) {
@@ -849,12 +874,15 @@ export function openDocumentScript(section: "requests" | "orders", documentNumbe
           });
         }
         if (!control) {
+          if (attempts < 50) return;
+          clearInterval(timer);
           post("portal:surface-error", { message: "Print w/Details is not available for " + number });
           return;
         }
+        clearInterval(timer);
         control.click();
         post("portal:surface-ready", { title: number, section: section });
-      }, 250);
+      }, 100);
       true;
     })();
   `;
@@ -885,9 +913,13 @@ export function discoverDocumentActionsScript(
       var row = cell.closest("tr");
       var radio = row && row.querySelector('input[type="radio"][id^="RB"]');
       if (radio) radio.click();
-      setTimeout(function () {
+      var attempts = 0;
+      var timer = setInterval(function () {
+        attempts += 1;
+        if (radio && !radio.checked && attempts < 50) return;
+        clearInterval(timer);
         var allowed = section === "requests"
-          ? ["SubmitREQ","Print2","HeaderValue","FullFill","APPROVAL_ID"]
+          ? ["SubmitREQ","Print2","APPROVAL_ID"]
           : ["SubmitPO","LoadReceive","Print/View","HeaderValue","Attach","GlImpact","APPROVAL_ID","Notes","History","LAUNCH_RECONCILE","BUDGET_DRILLDOWN"];
         var actions = [];
         function add(control, fallback) {
@@ -913,7 +945,7 @@ export function discoverDocumentActionsScript(
           documentNumber: number,
           actions: actions
         });
-      }, 250);
+      }, 100);
       true;
     })();
   `;

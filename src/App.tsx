@@ -1069,7 +1069,12 @@ function Requests() {
     setLoading(true);
     window.dispatchEvent(
       new CustomEvent("birchstreet:search", {
-        detail: { section: "requests", view, executeSearch: false },
+        detail: {
+          section: "requests",
+          view,
+          executeSearch: false,
+          autoSearchEmpty: view !== "All My REQ's",
+        },
       }),
     );
   }, [view]);
@@ -1295,7 +1300,12 @@ function Orders() {
     setLoading(true);
     window.dispatchEvent(
       new CustomEvent("birchstreet:search", {
-        detail: { section: "orders", view, executeSearch: false },
+        detail: {
+          section: "orders",
+          view,
+          executeSearch: false,
+          autoSearchEmpty: view !== "All My PO's",
+        },
       }),
     );
   }, [view]);
@@ -1921,7 +1931,7 @@ function More({ exit, user }: { exit: () => void; user: PortalUser }) {
         <button className="exit" onClick={exit}>
           <Icon name="logout" /> Sign out
         </button>
-        <p className="version">Outrigger Birchstreet · Version 1.0.4</p>
+        <p className="version">Outrigger Birchstreet · Version 1.0.5</p>
       </div>
     </>
   );

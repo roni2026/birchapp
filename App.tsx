@@ -32,10 +32,11 @@ import {
   uiBridgeScript,
 } from "./native/bridge";
 
-const PORTAL_HOSTS = Array.from(
+const FALLBACK_PORTAL_HOSTS = Array.from(
   { length: 12 },
   (_, index) => `app${String(index + 1).padStart(2, "0")}`,
 );
+const PORTAL_HOSTS = ["app03", ...FALLBACK_PORTAL_HOSTS.filter((host) => host !== "app03")];
 const portalUrl = (host: string) =>
   `https://${host}.birchstreetsystems.com/j4/login.jsp?subscriberID=458&businessModelID=undefined`;
 
@@ -49,6 +50,7 @@ type PortalSearchRequest = {
   query?: string;
   entry?: string;
   executeSearch?: boolean;
+  autoSearchEmpty?: boolean;
 };
 
 export default function App() {
@@ -194,7 +196,7 @@ export default function App() {
             setPortalLoading(true);
             setPortalVisible(true);
             portal.current?.injectJavaScript(openDocumentScript(section, documentNumber));
-            setTimeout(() => portal.current?.injectJavaScript(mobilePortalScript), 700);
+            portal.current?.injectJavaScript(mobilePortalScript);
           }
           break;
         case "birchstreet:request-document-actions":
@@ -235,6 +237,7 @@ export default function App() {
               query: String(detail.query ?? ""),
               entry: String(detail.entry ?? ""),
               executeSearch: detail.executeSearch !== false,
+              autoSearchEmpty: detail.autoSearchEmpty === true,
             };
             lastSearchRef.current[searchRequest.section] = searchRequest;
             log("info", "Started live BirchStreet search", {
@@ -264,7 +267,7 @@ export default function App() {
             setPortalLoading(true);
             setPortalVisible(true);
             portal.current?.injectJavaScript(documentActionScript(section, documentNumber, action));
-            setTimeout(() => portal.current?.injectJavaScript(mobilePortalScript), 700);
+            portal.current?.injectJavaScript(mobilePortalScript);
           }
           break;
         case "birchstreet:close-portal-surface":
@@ -279,7 +282,7 @@ export default function App() {
             const kind = String(detail.kind) as "inventory" | "orderSheet";
             const tab = kind === "inventory" ? "Inventory" : "Order Sheet";
             portal.current?.injectJavaScript(openPortalTabScript(tab));
-            setTimeout(() => portal.current?.injectJavaScript(selectizeOptionsScript(kind)), 1000);
+            portal.current?.injectJavaScript(selectizeOptionsScript(kind));
           }
           break;
         case "birchstreet:select-selectize-option":
@@ -416,16 +419,12 @@ export default function App() {
                 entryValue: request.entryValue,
                 entryLabel: request.entryLabel,
               };
-              setTimeout(
-                () =>
-                  portal.current?.injectJavaScript(
-                    gridOperationScript({
-                      section: section as "items" | "orderList",
-                      entryValue: request.entryValue,
-                      entryLabel: request.entryLabel,
-                    }),
-                  ),
-                900,
+              portal.current?.injectJavaScript(
+                gridOperationScript({
+                  section: section as "items" | "orderList",
+                  entryValue: request.entryValue,
+                  entryLabel: request.entryLabel,
+                }),
               );
             }
             break;
