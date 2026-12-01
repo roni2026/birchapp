@@ -7,7 +7,9 @@
     "icon": "./public/outrigger-logo.png",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
-    "platforms": ["android"],
+    "platforms": [
+      "android"
+    ],
     "android": {
       "package": "com.roni2026.outriggerbirchstreet",
       "versionCode": 8,
@@ -15,11 +17,19 @@
         "foregroundImage": "./public/outrigger-logo.png",
         "backgroundColor": "#0D1A2D"
       },
-      "permissions": ["android.permission.INTERNET"]
+      "permissions": [
+        "android.permission.INTERNET"
+      ]
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "extra": {
-      "subscriberId": "458"
-    }
+      "subscriberId": "458",
+      "eas": {
+        "projectId": "ba72f185-c63e-465b-a30b-593c75290f96"
+      }
+    },
+    "owner": "babybirkin"
   }
 }
