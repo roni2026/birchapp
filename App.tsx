@@ -1,20 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SafeAreaView, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { StatusBar } from "expo-status-bar";
 import WebView, { WebViewMessageEvent } from "react-native-webview";
 import { embeddedWebApp } from "./native/generatedWebApp";
 import {
   BridgeMessage,
+  discoverDocumentActionsScript,
   documentActionScript,
   extractOrderEntriesScript,
+  gridOperationScript,
   loginScript,
+  mobilePortalScript,
+  openDocumentScript,
   openPortalTabScript,
   paginatePortalScript,
+  portalLogoutScript,
   portalMonitorScript,
   portalStateScript,
   printDetailsScript,
   searchPortalScript,
   selectOrderEntryScript,
+  selectSelectizeOptionScript,
+  selectizeOptionsScript,
   uiBridgeScript,
 } from "./native/bridge";
 
@@ -45,7 +59,24 @@ export default function App() {
   const loginSubmittedRef = useRef(false);
   const loginTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSearchRef = useRef<Record<string, PortalSearchRequest>>({});
+  const lastGridRef = useRef<
+    Record<
+      string,
+      {
+        section: "items" | "orderList";
+        entryValue?: string;
+        entryLabel?: string;
+        column?: string;
+        query?: string;
+        clear?: boolean;
+      }
+    >
+  >({});
   const [hostIndex, setHostIndex] = useState(0);
+  const [portalVisible, setPortalVisible] = useState(false);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [portalTitle, setPortalTitle] = useState("BirchStreet");
+  const [portalCanGoBack, setPortalCanGoBack] = useState(false);
 
   const sendUiEvent = useCallback((type: string, detail: Record<string, unknown> = {}) => {
     ui.current?.injectJavaScript(`
@@ -125,6 +156,13 @@ export default function App() {
 
       const detail = message.detail ?? {};
       switch (message.type) {
+        case "birchstreet:preferred-host":
+          {
+            const host = String(detail.host ?? "").replace(/\.birchstreetsystems\.com$/i, "");
+            const index = PORTAL_HOSTS.indexOf(host);
+            if (index >= 0 && index !== hostIndex && !loginPendingRef.current) setHostIndex(index);
+          }
+          break;
         case "birchstreet:login":
           submitLogin({
             loginID: String(detail.loginID ?? ""),
@@ -136,6 +174,8 @@ export default function App() {
           loginPendingRef.current = false;
           loginSubmittedRef.current = false;
           clearLoginTimer();
+          setPortalVisible(false);
+          portal.current?.injectJavaScript(portalLogoutScript);
           log("info", "Signed out of the mobile interface");
           portal.current?.injectJavaScript(`
             try {
@@ -146,12 +186,34 @@ export default function App() {
             true;
           `);
           break;
+        case "birchstreet:open-document":
+          {
+            const section = String(detail.section) as "requests" | "orders";
+            const documentNumber = String(detail.documentNumber ?? "");
+            setPortalTitle(documentNumber || "BirchStreet document");
+            setPortalLoading(true);
+            setPortalVisible(true);
+            portal.current?.injectJavaScript(openDocumentScript(section, documentNumber));
+            setTimeout(() => portal.current?.injectJavaScript(mobilePortalScript), 700);
+          }
+          break;
+        case "birchstreet:request-document-actions":
+          portal.current?.injectJavaScript(
+            discoverDocumentActionsScript(
+              String(detail.section) as "requests" | "orders",
+              String(detail.documentNumber ?? ""),
+            ),
+          );
+          break;
         case "birchstreet:refresh":
           {
             const section = String(detail.section ?? "");
             const previousSearch = lastSearchRef.current[section];
+            const previousGrid = lastGridRef.current[section];
             log("info", "Refreshing live BirchStreet results", { section });
-            if (previousSearch) {
+            if (previousGrid) {
+              portal.current?.injectJavaScript(gridOperationScript(previousGrid));
+            } else if (previousSearch) {
               portal.current?.injectJavaScript(searchPortalScript(previousSearch));
             } else {
               portal.current?.reload();
@@ -198,7 +260,53 @@ export default function App() {
             const documentNumber = String(detail.documentNumber ?? "");
             const action = String(detail.action ?? "");
             log("info", `Opening live ${action}`, { section, documentNumber });
+            setPortalTitle(`${documentNumber} · ${action}`);
+            setPortalLoading(true);
+            setPortalVisible(true);
             portal.current?.injectJavaScript(documentActionScript(section, documentNumber, action));
+            setTimeout(() => portal.current?.injectJavaScript(mobilePortalScript), 700);
+          }
+          break;
+        case "birchstreet:close-portal-surface":
+          setPortalVisible(false);
+          setPortalLoading(false);
+          break;
+        case "birchstreet:portal-back":
+          portal.current?.goBack();
+          break;
+        case "birchstreet:request-selectize-options":
+          {
+            const kind = String(detail.kind) as "inventory" | "orderSheet";
+            const tab = kind === "inventory" ? "Inventory" : "Order Sheet";
+            portal.current?.injectJavaScript(openPortalTabScript(tab));
+            setTimeout(() => portal.current?.injectJavaScript(selectizeOptionsScript(kind)), 1000);
+          }
+          break;
+        case "birchstreet:select-selectize-option":
+          {
+            const kind = String(detail.kind) as "inventory" | "orderSheet";
+            portal.current?.injectJavaScript(
+              selectSelectizeOptionScript(
+                kind,
+                String(detail.value ?? ""),
+                String(detail.label ?? ""),
+              ),
+            );
+          }
+          break;
+        case "birchstreet:grid-search":
+        case "birchstreet:grid-clear-filter":
+          {
+            const gridRequest = {
+              section: String(detail.section) as "items" | "orderList",
+              entryValue: String(detail.entryValue ?? ""),
+              entryLabel: String(detail.entryLabel ?? ""),
+              column: String(detail.column ?? "Part #"),
+              query: String(detail.query ?? ""),
+              clear: message.type === "birchstreet:grid-clear-filter",
+            };
+            lastGridRef.current[gridRequest.section] = gridRequest;
+            portal.current?.injectJavaScript(gridOperationScript(gridRequest));
           }
           break;
         case "birchstreet:request-order-sheet-entries":
@@ -254,6 +362,12 @@ export default function App() {
             if (wasPending) {
               sendUiEvent("birchstreet:login-result", { success: true, user, raw: detail.raw });
             }
+            try {
+              const hostname = new URL(String(detail.url ?? "")).hostname;
+              if (/^app\d+\.birchstreetsystems\.com$/i.test(hostname)) {
+                sendUiEvent("birchstreet:portal-host", { host: hostname });
+              }
+            } catch {}
             log("info", `Authenticated as ${user.name || "BirchStreet user"}`, {
               account: user.account ?? "",
               host: PORTAL_HOSTS[hostIndex],
@@ -280,6 +394,57 @@ export default function App() {
             log("info", "Loaded Order Sheet entries", {
               count: Array.isArray(detail.entries) ? detail.entries.length : 0,
             });
+            break;
+          case "portal:selectize-options":
+            sendUiEvent("birchstreet:selectize-options", detail);
+            break;
+          case "portal:selectize-selected":
+            {
+              const section = String(detail.kind) === "inventory" ? "items" : "orderList";
+              const request = {
+                section,
+                entryValue: String(detail.value ?? ""),
+                entryLabel: String(detail.label ?? ""),
+              };
+              lastSearchRef.current[section] = {
+                section: section as PortalSearchRequest["section"],
+                entry: String(detail.label ?? ""),
+                executeSearch: false,
+              };
+              lastGridRef.current[section] = {
+                section: section as "items" | "orderList",
+                entryValue: request.entryValue,
+                entryLabel: request.entryLabel,
+              };
+              setTimeout(
+                () =>
+                  portal.current?.injectJavaScript(
+                    gridOperationScript({
+                      section: section as "items" | "orderList",
+                      entryValue: request.entryValue,
+                      entryLabel: request.entryLabel,
+                    }),
+                  ),
+                900,
+              );
+            }
+            break;
+          case "portal:document-actions":
+            sendUiEvent("birchstreet:document-actions", detail);
+            break;
+          case "portal:surface-ready":
+            setPortalLoading(false);
+            portal.current?.injectJavaScript(mobilePortalScript);
+            sendUiEvent("birchstreet:portal-surface-status", { open: true, ...detail });
+            break;
+          case "portal:surface-error":
+            setPortalLoading(false);
+            setPortalVisible(false);
+            sendUiEvent("birchstreet:search-error", {
+              section: String(detail.section ?? ""),
+              message: String(detail.message ?? "Unable to open the live BirchStreet page"),
+            });
+            log("error", String(detail.message ?? "Unable to open the live BirchStreet page"));
             break;
           case "portal:search-results":
             sendUiEvent("birchstreet:search-results", detail);
@@ -355,26 +520,69 @@ export default function App() {
         allowsBackForwardNavigationGestures
         overScrollMode="never"
       />
-      <View pointerEvents="none" style={styles.portalContainer}>
+      <View
+        pointerEvents={portalVisible ? "auto" : "none"}
+        style={[styles.portalContainer, portalVisible && styles.portalContainerVisible]}
+        onTouchStart={() => sendUiEvent("birchstreet:activity")}
+      >
+        {portalVisible && (
+          <View style={styles.portalToolbar}>
+            <TouchableOpacity
+              disabled={!portalCanGoBack}
+              onPress={() => portal.current?.goBack()}
+              style={[styles.portalToolbarButton, !portalCanGoBack && styles.portalToolbarDisabled]}
+            >
+              <Text style={styles.portalToolbarButtonText}>Back</Text>
+            </TouchableOpacity>
+            <Text numberOfLines={1} style={styles.portalToolbarTitle}>
+              {portalTitle}
+            </Text>
+            {portalLoading && <ActivityIndicator color="#31B6A6" size="small" />}
+            <TouchableOpacity
+              onPress={() => {
+                setPortalVisible(false);
+                setPortalLoading(false);
+                sendUiEvent("birchstreet:portal-surface-status", { open: false });
+              }}
+              style={styles.portalToolbarButton}
+            >
+              <Text style={styles.portalToolbarButtonText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         <WebView
           ref={portal}
           key={PORTAL_HOSTS[hostIndex]}
           source={{ uri: portalUrl(PORTAL_HOSTS[hostIndex]) }}
           injectedJavaScript={portalMonitorScript}
           onMessage={handlePortalMessage}
-          onLoadStart={(event) =>
-            log("info", "BirchStreet page loading", { url: event.nativeEvent.url })
-          }
+          onLoadStart={(event) => {
+            if (portalVisible) setPortalLoading(true);
+            log("info", "BirchStreet page loading", { url: event.nativeEvent.url });
+          }}
           onLoadEnd={(event) => {
             log("info", "BirchStreet page loaded", { url: event.nativeEvent.url });
             portal.current?.injectJavaScript(portalMonitorScript);
             portal.current?.injectJavaScript(portalStateScript(loginSubmittedRef.current));
+            if (portalVisible) {
+              portal.current?.injectJavaScript(mobilePortalScript);
+              setPortalLoading(false);
+            }
             const credentials = credentialsRef.current;
             if (credentials && loginPendingRef.current && !loginSubmittedRef.current) {
               portal.current?.injectJavaScript(
                 loginScript(credentials.loginID, credentials.password),
               );
             }
+          }}
+          onNavigationStateChange={(state) => {
+            setPortalCanGoBack(state.canGoBack);
+            try {
+              const hostname = new URL(state.url).hostname;
+              if (/^app\d+\.birchstreetsystems\.com$/i.test(hostname)) {
+                log("info", "BirchStreet portal host active", { host: hostname });
+              }
+            } catch {}
           }}
           onError={(event) => tryNextHost(event.nativeEvent.description || "network error")}
           onHttpError={(event) => {
@@ -415,5 +623,43 @@ const styles = StyleSheet.create({
     bottom: 0,
     opacity: 0.01,
     overflow: "hidden",
+  },
+  portalContainerVisible: {
+    width: "100%",
+    height: "100%",
+    left: 0,
+    bottom: 0,
+    opacity: 1,
+    backgroundColor: "#F4F6F5",
+    zIndex: 20,
+  },
+  portalToolbar: {
+    height: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 10,
+    backgroundColor: "#0D1A2D",
+  },
+  portalToolbarButton: {
+    minWidth: 54,
+    minHeight: 36,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  portalToolbarDisabled: {
+    opacity: 0.35,
+  },
+  portalToolbarButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  portalToolbarTitle: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "center",
   },
 });

@@ -12,7 +12,16 @@ export const uiBridgeScript = `
       "birchstreet:sync",
       "birchstreet:search",
       "birchstreet:paginate",
+      "birchstreet:open-document",
+      "birchstreet:request-document-actions",
       "birchstreet:document-action",
+      "birchstreet:close-portal-surface",
+      "birchstreet:portal-back",
+      "birchstreet:request-selectize-options",
+      "birchstreet:select-selectize-option",
+      "birchstreet:grid-search",
+      "birchstreet:grid-clear-filter",
+      "birchstreet:activity",
       "birchstreet:request-order-sheet-entries",
       "birchstreet:select-order-sheet-entry",
       "birchstreet:print-with-details"
@@ -25,6 +34,17 @@ export const uiBridgeScript = `
         }));
       });
     });
+    setTimeout(function () {
+      try {
+        var preferredHost = localStorage.getItem("outrigger-portal-host");
+        if (preferredHost) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: "birchstreet:preferred-host",
+            detail: { host: preferredHost }
+          }));
+        }
+      } catch (error) {}
+    }, 0);
     true;
   })();
 `;
@@ -463,13 +483,8 @@ export function searchPortalScript(detail: SearchDetail) {
             return {
               part: value(row, "SUPER_SKU_CODE").replace(/^0+/, "") || "0",
               description: value(row, "SUPER_SKU_DESCRIPTION"),
-              supplier: "",
-              onHand: 0,
-              invUom: value(row, "UOM_CODE") || value(row, "BASE_UOM"),
-              orderUom: value(row, "BASE_UOM"),
-              price: 0,
-              category: value(row, "CATEGORY_NAME") || value(row, "PART_CATEGORY_ID"),
-              date: ""
+              supplier: value(row, "SUPPLIER_NAME"),
+              orderQty: Number(value(row, "ORDER_QTY").replace(/[^0-9.-]/g, "")) || 0
             };
           });
         }
@@ -596,10 +611,11 @@ export function openPortalTabScript(label: string) {
     (function () {
       ${portalHelpers}
       var wanted = ${safe(label)};
+      var wantedLabels = wanted === "Inventory" ? ["inventory", "item list"] : [wanted.toLowerCase()];
       var clicked = false;
       documents().some(function (doc) {
         var link = Array.prototype.find.call(doc.querySelectorAll("a"), function (entry) {
-          return norm(entry.textContent).toLowerCase() === wanted.toLowerCase() &&
+          return wantedLabels.indexOf(norm(entry.textContent).toLowerCase()) !== -1 &&
             entry.style.display !== "none";
         });
         if (!link) return false;
@@ -730,9 +746,23 @@ export function documentActionScript(
           "Header Update": "HeaderValue",
           "Attachments": "Attach",
           "Approval Detail": "APPROVAL_ID",
-          "Receive": "LoadReceive"
+          "Approval Details": "APPROVAL_ID",
+          "Receive": "LoadReceive",
+          "Fulfill REQ": "FullFill",
+          "Attachment": "Attach",
+          "Budget Impact": "GlImpact",
+          "Notes": "Notes",
+          "History": "History",
+          "Receiving History": "LAUNCH_RECONCILE",
+          "Checkbook": "BUDGET_DRILLDOWN",
+          "Print / View / Edit": "Print/View"
         };
-        var control = doc.getElementById(ids[action] || "");
+        var control = doc.getElementById(ids[action] || action);
+        if (!control && action === "Print w/Details") {
+          control = Array.prototype.find.call(doc.querySelectorAll("button,input[type='button']"), function (entry) {
+            return /Print(?:REQ|PODoc)\\(true\\)/i.test(entry.getAttribute("onclick") || "");
+          });
+        }
         if (control) {
           control.click();
           post("portal:log", { level: "info", message: action + " opened for " + number });
@@ -744,6 +774,448 @@ export function documentActionScript(
     })();
   `;
 }
+
+export const mobilePortalScript = `
+  (function () {
+    ${portalHelpers}
+    var css = \`
+      html,body{max-width:100%!important;min-width:0!important;overflow-x:auto!important}
+      body{margin:0!important;padding:8px!important;font:14px/1.45 Arial,sans-serif!important;background:#f4f6f5!important;color:#172534!important}
+      table{max-width:100%!important} td,th{height:auto!important}
+      input:not([type=hidden]),select,textarea,button{min-height:42px!important;max-width:100%!important;font-size:16px!important;box-sizing:border-box!important}
+      input[type=radio],input[type=checkbox]{min-width:24px!important;min-height:24px!important}
+      button,input[type=button],input[type=submit]{padding:8px 12px!important;margin:3px!important;border-radius:8px!important}
+      iframe,frame{max-width:100%!important}
+      .dhtmlwindow,.ui-dialog,.ui-dialog-content,[role=dialog]{left:0!important;right:0!important;top:0!important;width:100vw!important;max-width:100vw!important;height:auto!important;max-height:92vh!important;overflow:auto!important;box-sizing:border-box!important}
+      #toolDiv,#toolDiv0{position:relative!important;left:auto!important;top:auto!important;width:100%!important;height:auto!important;max-height:none!important;overflow:auto!important}
+      .NavList,.CellH,.navColHead,.navColHeadC,.navColHeadR{font-size:12px!important}
+      form,div{max-width:100%;box-sizing:border-box}
+      @media(max-width:600px){
+        table[width]{width:100%!important}
+        td.Captions{display:block!important;width:100%!important;padding-top:8px!important;font-weight:700!important}
+        td.Captions+td{display:block!important;width:100%!important}
+        .Toolbar{position:sticky!important;top:0!important;z-index:50!important;background:#f4f6f5!important}
+      }
+    \`;
+    function styleDoc(doc) {
+      try {
+        if (!doc || doc.getElementById("outrigger-mobile-portal-style")) return;
+        var style = doc.createElement("style");
+        style.id = "outrigger-mobile-portal-style";
+        style.textContent = css;
+        (doc.head || doc.documentElement).appendChild(style);
+      } catch (error) {}
+    }
+    function apply() {
+      documents().forEach(styleDoc);
+    }
+    apply();
+    if (!window.__outriggerMobileStyleTimer) {
+      window.__outriggerMobileStyleTimer = setInterval(apply, 700);
+    }
+    true;
+  })();
+`;
+
+export function openDocumentScript(section: "requests" | "orders", documentNumber: string) {
+  return `
+    (function () {
+      ${portalHelpers}
+      var section = ${safe(section)};
+      var number = ${safe(documentNumber)};
+      var prefix = section === "requests" ? "REQ_NUMBER" : "PO_NUMBER";
+      var doc = documents().find(function (entry) {
+        return Array.prototype.some.call(entry.querySelectorAll('td[id^="' + prefix + '"]'), function (cell) {
+          return norm(cell.textContent) === number;
+        });
+      });
+      if (!doc) {
+        post("portal:surface-error", { message: "The live row for " + number + " is no longer on this page." });
+        return true;
+      }
+      var cell = Array.prototype.find.call(doc.querySelectorAll('td[id^="' + prefix + '"]'), function (entry) {
+        return norm(entry.textContent) === number;
+      });
+      var row = cell.closest("tr");
+      var radio = row && row.querySelector('input[type="radio"][id^="RB"]');
+      if (radio) radio.click();
+      setTimeout(function () {
+        var control = section === "requests" ? doc.getElementById("Print2") : null;
+        if (!control) {
+          control = Array.prototype.find.call(doc.querySelectorAll("button,input[type='button']"), function (entry) {
+            return section === "requests"
+              ? /PrintREQ\\(true\\)/i.test(entry.getAttribute("onclick") || "")
+              : /PrintPODoc\\(true\\)/i.test(entry.getAttribute("onclick") || "");
+          });
+        }
+        if (!control) {
+          post("portal:surface-error", { message: "Print w/Details is not available for " + number });
+          return;
+        }
+        control.click();
+        post("portal:surface-ready", { title: number, section: section });
+      }, 250);
+      true;
+    })();
+  `;
+}
+
+export function discoverDocumentActionsScript(
+  section: "requests" | "orders",
+  documentNumber: string,
+) {
+  return `
+    (function () {
+      ${portalHelpers}
+      var section = ${safe(section)};
+      var number = ${safe(documentNumber)};
+      var prefix = section === "requests" ? "REQ_NUMBER" : "PO_NUMBER";
+      var doc = documents().find(function (entry) {
+        return Array.prototype.some.call(entry.querySelectorAll('td[id^="' + prefix + '"]'), function (cell) {
+          return norm(cell.textContent) === number;
+        });
+      });
+      if (!doc) {
+        post("portal:document-actions", { section: section, documentNumber: number, actions: [], error: "Live row not found" });
+        return true;
+      }
+      var cell = Array.prototype.find.call(doc.querySelectorAll('td[id^="' + prefix + '"]'), function (entry) {
+        return norm(entry.textContent) === number;
+      });
+      var row = cell.closest("tr");
+      var radio = row && row.querySelector('input[type="radio"][id^="RB"]');
+      if (radio) radio.click();
+      setTimeout(function () {
+        var allowed = section === "requests"
+          ? ["SubmitREQ","Print2","HeaderValue","FullFill","APPROVAL_ID"]
+          : ["SubmitPO","LoadReceive","Print/View","HeaderValue","Attach","GlImpact","APPROVAL_ID","Notes","History","LAUNCH_RECONCILE","BUDGET_DRILLDOWN"];
+        var actions = [];
+        function add(control, fallback) {
+          if (!control || control.disabled || control.getAttribute("aria-disabled") === "true") return;
+          var label = norm(control.textContent || control.value || fallback);
+          if (!label || actions.some(function (entry) { return entry.label === label; })) return;
+          var destructive = /submit|approve|disapprove|fulfill|receive|update|delete|reset|clear|cancel/i.test(label);
+          actions.push({
+            id: control.id || label,
+            label: label,
+            destructive: destructive,
+            readOnly: !destructive,
+            enabled: true
+          });
+        }
+        allowed.forEach(function (id) { add(doc.getElementById(id), id); });
+        Array.prototype.forEach.call(doc.querySelectorAll("button,input[type='button']"), function (control) {
+          var onclick = control.getAttribute("onclick") || "";
+          if (/Print(?:REQ|PODoc)\\(true\\)/i.test(onclick)) add(control, "Print w/Details");
+        });
+        post("portal:document-actions", {
+          section: section,
+          documentNumber: number,
+          actions: actions
+        });
+      }, 250);
+      true;
+    })();
+  `;
+}
+
+export function selectizeOptionsScript(kind: "inventory" | "orderSheet") {
+  return `
+    (function () {
+      ${portalHelpers}
+      var kind = ${safe(kind)};
+      var placeholder = kind === "inventory" ? /^Select Location$/i : /^Select Entry$/i;
+      var attempts = 0;
+      var timer = setInterval(function () {
+        attempts += 1;
+        var payload = null;
+        documents().some(function (doc) {
+          var input = doc.getElementById("FavoriteID-selectized");
+          if (!input) return false;
+          var control = input.closest(".selectize-control") || doc;
+          var opener = input.closest(".selectize-input");
+          if (opener) opener.click();
+          var options = control.querySelectorAll(".selectize-dropdown-content .option[data-value]");
+          if (!Array.prototype.some.call(options, function (entry) { return placeholder.test(norm(entry.textContent)); })) return false;
+          payload = Array.prototype.map.call(options, function (entry) {
+            return { value: String(entry.getAttribute("data-value") || ""), label: norm(entry.textContent) };
+          }).filter(function (entry) { return entry.value && entry.value !== "-1" && !placeholder.test(entry.label); });
+          return true;
+        });
+        if (payload || attempts >= 60) {
+          clearInterval(timer);
+          post("portal:selectize-options", {
+            kind: kind,
+            options: payload || [],
+            error: payload ? "" : "The live " + kind + " dropdown did not load"
+          });
+        }
+      }, 250);
+      true;
+    })();
+  `;
+}
+
+export function selectSelectizeOptionScript(
+  kind: "inventory" | "orderSheet",
+  value: string,
+  label: string,
+) {
+  return `
+    (function () {
+      ${portalHelpers}
+      var kind = ${safe(kind)};
+      var wantedValue = ${safe(value)};
+      var wantedLabel = ${safe(label)};
+      var placeholder = kind === "inventory" ? /^Select Location$/i : /^Select Entry$/i;
+      var attempts = 0;
+      var timer = setInterval(function () {
+        attempts += 1;
+        var selected = documents().some(function (doc) {
+          var input = doc.getElementById("FavoriteID-selectized");
+          if (!input) return false;
+          var control = input.closest(".selectize-control") || doc;
+          var options = control.querySelectorAll(".selectize-dropdown-content .option[data-value]");
+          if (!Array.prototype.some.call(options, function (entry) { return placeholder.test(norm(entry.textContent)); })) {
+            var opener = input.closest(".selectize-input");
+            if (opener) opener.click();
+            return false;
+          }
+          var option = Array.prototype.find.call(options, function (entry) {
+            return entry.getAttribute("data-value") === wantedValue || norm(entry.textContent) === wantedLabel;
+          });
+          if (!option) return false;
+          var original = control.querySelector("select");
+          if (original && original.selectize) original.selectize.setValue(option.getAttribute("data-value"));
+          else option.click();
+          return true;
+        });
+        if (selected || attempts >= 40) {
+          clearInterval(timer);
+          post(selected ? "portal:selectize-selected" : "portal:search-error", {
+            section: kind === "inventory" ? "items" : "orderList",
+            kind: kind,
+            value: wantedValue,
+            label: wantedLabel,
+            message: selected ? "" : "The live dropdown option was not found"
+          });
+        }
+      }, 200);
+      true;
+    })();
+  `;
+}
+
+export function gridOperationScript(detail: {
+  section: "items" | "orderList";
+  entryValue?: string;
+  entryLabel?: string;
+  column?: string;
+  query?: string;
+  clear?: boolean;
+}) {
+  return `
+    (function () {
+      ${portalHelpers}
+      var request = ${JSON.stringify(detail)};
+      var started = Date.now();
+      function visible(el) {
+        if (!el) return false;
+        var rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      }
+      function clickReal(el) {
+        if (!el) return;
+        var rect = el.getBoundingClientRect();
+        ["pointerdown","mousedown","pointerup","mouseup","click"].forEach(function (type) {
+          var Ctor = type.indexOf("pointer") === 0 && window.PointerEvent ? window.PointerEvent : MouseEvent;
+          el.dispatchEvent(new Ctor(type, {
+            bubbles: true, cancelable: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+            button: 0
+          }));
+        });
+      }
+      function gridDoc() {
+        return documents().find(function (doc) {
+          var labels = Array.prototype.map.call(doc.querySelectorAll(".ag-header-cell-text"), function (entry) {
+            return norm(entry.textContent);
+          });
+          var hasPart = labels.some(function (text) { return /^Part\\s*#?$/i.test(text); });
+          if (!hasPart) return false;
+          if (request.section === "items") {
+            return labels.some(function (text) { return /^Supplier name$/i.test(text); }) &&
+              labels.some(function (text) { return /^Order qty$/i.test(text); });
+          }
+          var frameName = "";
+          try { frameName = String(doc.defaultView && doc.defaultView.name || ""); } catch (error) {}
+          return frameName === "OrderSheetTab" ||
+            labels.some(function (text) { return /^(Quantity|Req UOM)$/i.test(text); });
+        }) || null;
+      }
+      function headers(doc) {
+        return Array.prototype.map.call(doc.querySelectorAll(".ag-header-cell-text"), function (label) {
+          var head = label.closest(".ag-header-cell");
+          return { label: norm(label.textContent), colId: head ? String(head.getAttribute("col-id") || "") : "" };
+        }).filter(function (entry) { return entry.label && entry.colId; });
+      }
+      function extract(doc) {
+        var hs = headers(doc);
+        var rows = Array.prototype.map.call(doc.querySelectorAll(".ag-center-cols-container .ag-row"), function (row) {
+          var record = {};
+          hs.forEach(function (header) {
+            var cell = row.querySelector('.ag-cell[col-id="' + header.colId + '"]');
+            if (!cell) return;
+            var input = cell.querySelector("input,select,textarea");
+            record[header.label] = norm(input ? input.value : cell.textContent);
+          });
+          record.__rowIndex = Number(row.getAttribute("row-index") || 0);
+          return record;
+        }).filter(function (row) { return Object.keys(row).length > 1; });
+        return { headers: hs, records: rows };
+      }
+      function finish(doc) {
+        var viewport = doc.querySelector(".ag-body-viewport,.ag-center-cols-viewport");
+        var originalScroll = viewport ? viewport.scrollTop : 0;
+        var collected = {};
+        var iterations = 0;
+        function capture() {
+          var current = extract(doc);
+          current.records.forEach(function (record) {
+            var key = String(record.__rowIndex) + "|" + String(record["Part #"] || "");
+            collected[key] = record;
+          });
+          iterations += 1;
+          var atBottom = !viewport ||
+            viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2 ||
+            iterations >= 400;
+          if (!atBottom) {
+            viewport.scrollTop = Math.min(
+              viewport.scrollHeight,
+              viewport.scrollTop + Math.max(80, Math.floor(viewport.clientHeight * 0.8))
+            );
+            viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+            setTimeout(capture, 80);
+            return;
+          }
+          if (viewport) {
+            viewport.scrollTop = originalScroll;
+            viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+          }
+          var result = extract(doc);
+          var allRecords = Object.keys(collected).map(function (key) { return collected[key]; });
+          var normalized = allRecords.map(function (record) {
+            if (request.section === "items") {
+              return {
+                part: String(record["Part #"] || "").replace(/^0+/, "") || "0",
+                description: record.Description || "",
+                supplier: record["Supplier name"] || "",
+                orderQty: Number(String(record["Order qty"] || "0").replace(/[^0-9.-]/g, "")) || 0
+              };
+            }
+            return {
+              part: String(record["Part #"] || "").replace(/^0+/, "") || "0",
+              description: record.Description || "",
+              uom: record["Req UOM"] || record.UOM || "",
+              quantity: Number(String(record.Quantity || record["Order qty"] || "0").replace(/[^0-9.-]/g, "")) || 0,
+              source: record["Source type"] || record.Source || "",
+              location: request.entryLabel || "",
+              category: record["Category name"] || record.Category || "",
+              date: ""
+            };
+          });
+          post("portal:search-results", {
+            section: request.section,
+            records: normalized,
+            headers: result.headers,
+            count: normalized.length,
+            entry: { value: request.entryValue || "", label: request.entryLabel || "" }
+          });
+        }
+        capture();
+      }
+      post("portal:search-status", { section: request.section, state: "loading" });
+      var timer = setInterval(function () {
+        try {
+          var doc = gridDoc();
+          if (!doc) {
+            if (Date.now() - started > 18000) {
+              clearInterval(timer);
+              post("portal:search-error", { section: request.section, message: "The live AG Grid did not load" });
+            }
+            return;
+          }
+          if (!request.query && !request.clear) {
+            clearInterval(timer);
+            finish(doc);
+            return;
+          }
+          var wanted = norm(request.column || "Part #").toLowerCase();
+          var label = Array.prototype.find.call(doc.querySelectorAll(".ag-header-cell-text"), function (entry) {
+            return norm(entry.textContent).toLowerCase() === wanted;
+          });
+          if (!label) throw new Error('Grid column "' + request.column + '" was not found');
+          var header = label.closest(".ag-header-cell");
+          var menu = header && header.querySelector('[ref="eMenu"],.ag-header-cell-menu-button');
+          clickReal(menu);
+          setTimeout(function () {
+            var clear = Array.prototype.find.call(doc.querySelectorAll("button"), function (entry) {
+              return visible(entry) && /clear filter/i.test(norm(entry.textContent));
+            });
+            if (request.clear) {
+              if (clear) clear.click();
+              setTimeout(function () { finish(doc); }, 900);
+              return;
+            }
+            if (clear) clear.click();
+            var input = Array.prototype.find.call(
+              doc.querySelectorAll('input.ag-text-field-input[placeholder="Filter..."]'),
+              visible
+            );
+            if (!input) throw new Error("The live grid filter input did not open");
+            input.value = String(request.query || "");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            var apply = Array.prototype.find.call(doc.querySelectorAll("button"), function (entry) {
+              return visible(entry) && /^apply filter$/i.test(norm(entry.textContent));
+            });
+            if (!apply) throw new Error("The live Apply Filter button was not found");
+            apply.click();
+            setTimeout(function () { finish(doc); }, 1100);
+          }, 350);
+          clearInterval(timer);
+        } catch (error) {
+          clearInterval(timer);
+          post("portal:search-error", {
+            section: request.section,
+            message: String(error && error.message || error)
+          });
+        }
+      }, 250);
+      true;
+    })();
+  `;
+}
+
+export const portalLogoutScript = `
+  (function () {
+    ${portalHelpers}
+    var clicked = false;
+    documents().some(function (doc) {
+      var control = Array.prototype.find.call(doc.querySelectorAll("a,button,input[type='button']"), function (entry) {
+        return /^log\\s*out$|^sign\\s*out$/i.test(norm(entry.textContent || entry.value));
+      });
+      if (!control) return false;
+      control.click();
+      clicked = true;
+      return true;
+    });
+    try { localStorage.clear(); sessionStorage.clear(); } catch (error) {}
+    post("portal:log", { level: "info", message: clicked ? "Live BirchStreet logout requested" : "Portal logout control was not found" });
+    true;
+  })();
+`;
 
 export function printDetailsScript(documentNumber: string) {
   return `

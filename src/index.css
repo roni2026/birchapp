@@ -1232,6 +1232,22 @@ header {
 .document-actions > div button:last-child {
   border-bottom: 0;
 }
+.actions-loading {
+  padding: 14px 12px;
+  color: #75828b;
+  font-size: 10px;
+}
+.clear-live-filter {
+  width: 100%;
+  min-height: 34px;
+  margin-top: 8px;
+  border: 1px solid #d8ebe7;
+  border-radius: 10px;
+  color: #315c5b;
+  background: #edf6f4;
+  font-size: 9px;
+  font-weight: 800;
+}
 .actions-cancel {
   width: 100%;
   min-height: 38px;

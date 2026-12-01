@@ -54,17 +54,20 @@ type ItemRecord = {
   part: string;
   description: string;
   supplier: string;
-  onHand: number;
-  invUom: string;
-  orderUom: string;
-  price: number;
-  category: string;
-  date: string;
+  orderQty: number;
 };
 type PageInfo = {
   text: string;
   current: number;
   total: number;
+};
+type PortalOption = { value: string; label: string };
+type PortalAction = {
+  id: string;
+  label: string;
+  destructive: boolean;
+  readOnly: boolean;
+  enabled: boolean;
 };
 type IconName =
   | "home"
@@ -155,9 +158,6 @@ function Logo({ size = 52 }: { size?: number }) {
     </span>
   );
 }
-
-const reqs: ReqRecord[] = [];
-const orders: PoRecord[] = [];
 
 const LOG_KEY = "outrigger-activity-log-v1";
 
@@ -322,7 +322,6 @@ const fieldKey: Record<string, string> = {
   "Category name": "category",
   "Category ID": "category",
   Commodity: "category",
-  "Base UOM": "invUom",
 };
 
 function Pill({ status, tone = "blue" }: { status: string; tone?: string }) {
@@ -432,14 +431,6 @@ function ModernDatePicker({
   );
 }
 
-function triggerPrintWithDetails(type: "REQ" | "PO", documentNumber: string) {
-  window.dispatchEvent(
-    new CustomEvent("birchstreet:print-with-details", {
-      detail: { type, documentNumber, action: "Print w/Details" },
-    }),
-  );
-}
-
 function triggerDocumentAction(
   section: "requests" | "orders",
   documentNumber: string,
@@ -483,31 +474,35 @@ function Pagination({
 function DocumentActions({
   section,
   documentNumber,
+  actions,
   close,
 }: {
   section: "requests" | "orders";
   documentNumber: string;
+  actions: PortalAction[];
   close: () => void;
 }) {
-  const actions =
-    section === "requests"
-      ? ["Submit", "Print w/Details", "Header Update", "Attachments", "Approval Detail"]
-      : ["Submit", "Receive", "Print w/Details", "Header Update", "Attachments", "Approval Detail"];
   return (
     <div className="action-backdrop" onClick={close}>
       <section className="document-actions" onClick={(event) => event.stopPropagation()}>
         <small>LIVE BIRCHSTREET ACTIONS</small>
         <h3>{documentNumber}</h3>
         <div>
+          {!actions.length && <p className="actions-loading">Loading live actions…</p>}
           {actions.map((action) => (
             <button
-              key={action}
+              key={action.id}
               onClick={() => {
-                triggerDocumentAction(section, documentNumber, action);
+                if (
+                  action.destructive &&
+                  !window.confirm(`Run “${action.label}” for ${documentNumber}?`)
+                )
+                  return;
+                triggerDocumentAction(section, documentNumber, action.label);
                 close();
               }}
             >
-              {action}
+              {action.label}
               <Icon name="next" size={15} />
             </button>
           ))}
@@ -517,109 +512,6 @@ function DocumentActions({
         </button>
       </section>
     </div>
-  );
-}
-
-function DetailShell({
-  title,
-  status,
-  tone,
-  close,
-  children,
-}: {
-  title: string;
-  status: string;
-  tone: string;
-  close: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <Header title="Print w/ Details" />
-      <div className="content detail-page">
-        <button className="back-button" onClick={close}>
-          <Icon name="next" size={18} /> Back to results
-        </button>
-        <section className="detail-card">
-          <div className="detail-title">
-            <div>
-              <small>DOCUMENT</small>
-              <h2>{title}</h2>
-            </div>
-            <Pill status={status} tone={tone} />
-          </div>
-          {children}
-        </section>
-      </div>
-    </>
-  );
-}
-
-function ReqDetail({ record, close }: { record: (typeof reqs)[number]; close: () => void }) {
-  return (
-    <DetailShell title={record.id} status={record.status} tone={record.tone} close={close}>
-      <h3>
-        {record.purchaseType} - {record.title}
-      </h3>
-      <div className="detail-grid">
-        <span>
-          <small>REQ DATE</small>
-          <b>{formatDate(record.date)}</b>
-        </span>
-        <span>
-          <small>DELIVERY DATE</small>
-          <b>{formatDate(record.delivery)}</b>
-        </span>
-        <span>
-          <small>PURCHASE TYPE</small>
-          <b>{record.purchaseType}</b>
-        </span>
-        <span>
-          <small>DEPARTMENT</small>
-          <b>{record.area}</b>
-        </span>
-      </div>
-      <div className="detail-total">
-        <span>Home currency total</span>
-        <b>{record.amount}</b>
-      </div>
-    </DetailShell>
-  );
-}
-
-function PoDetail({ record, close }: { record: (typeof orders)[number]; close: () => void }) {
-  return (
-    <DetailShell
-      title={record.id}
-      status={record.status}
-      tone={record.status === "Accepted" ? "green" : "blue"}
-      close={close}
-    >
-      <h3>{record.subject}</h3>
-      <p className="detail-supplier">{record.supplier}</p>
-      <div className="detail-grid">
-        <span>
-          <small>PO DATE</small>
-          <b>{formatDate(record.date)}</b>
-        </span>
-        <span>
-          <small>REQ DELIVERY</small>
-          <b>{formatDate(record.delivery)}</b>
-        </span>
-        <span>
-          <small>PO TYPE</small>
-          <b>{record.poType}</b>
-        </span>
-        <span>
-          <small>SUPPLIER</small>
-          <b>{record.supplier}</b>
-        </span>
-      </div>
-      <div className="detail-total">
-        <span>PO total</span>
-        <b>{record.amount}</b>
-      </div>
-    </DetailShell>
   );
 }
 
@@ -868,28 +760,15 @@ function Home({ go }: { go: (tab: Tab) => void }) {
             icon="check"
             tone="sand"
             title="Approvals"
-            sub="3 pending"
+            sub="Open live document actions"
             click={() => go("inbox")}
           />
         </div>
         <Title over="RECENT ACTIVITY" title="Requisitions" action={() => go("requests")} />
-        <div className="activity">
-          {reqs.slice(0, 2).map((r) => (
-            <button key={r.id} onClick={() => go("requests")}>
-              <span className="doc-icon">
-                <Icon name="file" />
-              </span>
-              <span>
-                <small>{r.id}</small>
-                <b>{r.title}</b>
-                <em>{r.area}</em>
-              </span>
-              <span>
-                <b>{r.amount}</b>
-                <Pill status={r.status} tone={r.tone} />
-              </span>
-            </button>
-          ))}
+        <div className="empty">
+          <Icon name="file" size={28} />
+          <b>Live results appear in Requisitions</b>
+          <small>No sample activity is stored in the app.</small>
         </div>
       </div>
     </>
@@ -1146,8 +1025,8 @@ function Requests() {
   const [sort, setSort] = useState("date");
   const [direction, setDirection] = useState<"asc" | "desc">("desc");
   const [selectedDate, setSelectedDate] = useState("");
-  const [selected, setSelected] = useState<ReqRecord | null>(null);
   const [actionRecord, setActionRecord] = useState<ReqRecord | null>(null);
+  const [actions, setActions] = useState<PortalAction[]>([]);
   const [page, setPage] = useState<PageInfo>({ text: "", current: 1, total: 1 });
   useEffect(() => {
     const receive = (event: Event) => {
@@ -1168,9 +1047,22 @@ function Requests() {
     };
     window.addEventListener("birchstreet:search-results", receive);
     window.addEventListener("birchstreet:search-error", receiveError);
+    const receiveActions = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          section?: string;
+          documentNumber?: string;
+          actions?: PortalAction[];
+        }>
+      ).detail;
+      if (detail?.section !== "requests") return;
+      setActions(Array.isArray(detail.actions) ? detail.actions : []);
+    };
+    window.addEventListener("birchstreet:document-actions", receiveActions);
     return () => {
       window.removeEventListener("birchstreet:search-results", receive);
       window.removeEventListener("birchstreet:search-error", receiveError);
+      window.removeEventListener("birchstreet:document-actions", receiveActions);
     };
   }, []);
   useEffect(() => {
@@ -1190,7 +1082,6 @@ function Requests() {
         ),
     [records, selectedDate, sort, direction],
   );
-  if (selected) return <ReqDetail record={selected} close={() => setSelected(null)} />;
   return (
     <>
       <Header title="Requisitions" />
@@ -1248,10 +1139,21 @@ function Requests() {
               key={r.id}
               {...r}
               onOpen={() => {
-                triggerPrintWithDetails("REQ", r.id);
-                setSelected(r);
+                window.dispatchEvent(
+                  new CustomEvent("birchstreet:open-document", {
+                    detail: { section: "requests", documentNumber: r.id },
+                  }),
+                );
               }}
-              onHold={() => setActionRecord(r)}
+              onHold={() => {
+                setActionRecord(r);
+                setActions([]);
+                window.dispatchEvent(
+                  new CustomEvent("birchstreet:request-document-actions", {
+                    detail: { section: "requests", documentNumber: r.id },
+                  }),
+                );
+              }}
             />
           ))}
           {!list.length && (
@@ -1281,6 +1183,7 @@ function Requests() {
         <DocumentActions
           section="requests"
           documentNumber={actionRecord.id}
+          actions={actions}
           close={() => setActionRecord(null)}
         />
       )}
@@ -1305,7 +1208,7 @@ function Doc({
   delivery,
   onOpen,
   onHold,
-}: (typeof reqs)[number] & { onOpen: () => void; onHold: () => void }) {
+}: ReqRecord & { onOpen: () => void; onHold: () => void }) {
   return (
     <button
       className="doc result-card"
@@ -1348,8 +1251,8 @@ function Orders() {
   const [sort, setSort] = useState("date");
   const [direction, setDirection] = useState<"asc" | "desc">("desc");
   const [selectedDate, setSelectedDate] = useState("");
-  const [selected, setSelected] = useState<PoRecord | null>(null);
   const [actionRecord, setActionRecord] = useState<PoRecord | null>(null);
+  const [actions, setActions] = useState<PortalAction[]>([]);
   const [page, setPage] = useState<PageInfo>({ text: "", current: 1, total: 1 });
   useEffect(() => {
     const receive = (event: Event) => {
@@ -1370,9 +1273,22 @@ function Orders() {
     };
     window.addEventListener("birchstreet:search-results", receive);
     window.addEventListener("birchstreet:search-error", receiveError);
+    const receiveActions = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          section?: string;
+          documentNumber?: string;
+          actions?: PortalAction[];
+        }>
+      ).detail;
+      if (detail?.section !== "orders") return;
+      setActions(Array.isArray(detail.actions) ? detail.actions : []);
+    };
+    window.addEventListener("birchstreet:document-actions", receiveActions);
     return () => {
       window.removeEventListener("birchstreet:search-results", receive);
       window.removeEventListener("birchstreet:search-error", receiveError);
+      window.removeEventListener("birchstreet:document-actions", receiveActions);
     };
   }, []);
   useEffect(() => {
@@ -1392,7 +1308,6 @@ function Orders() {
         ),
     [records, selectedDate, sort, direction],
   );
-  if (selected) return <PoDetail record={selected} close={() => setSelected(null)} />;
   return (
     <>
       <Header title="Purchase orders" />
@@ -1445,12 +1360,21 @@ function Orders() {
               className="doc result-card"
               key={o.id}
               onClick={() => {
-                triggerPrintWithDetails("PO", o.id);
-                setSelected(o);
+                window.dispatchEvent(
+                  new CustomEvent("birchstreet:open-document", {
+                    detail: { section: "orders", documentNumber: o.id },
+                  }),
+                );
               }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setActionRecord(o);
+                setActions([]);
+                window.dispatchEvent(
+                  new CustomEvent("birchstreet:request-document-actions", {
+                    detail: { section: "orders", documentNumber: o.id },
+                  }),
+                );
               }}
             >
               <div>
@@ -1504,6 +1428,7 @@ function Orders() {
         <DocumentActions
           section="orders"
           documentNumber={actionRecord.id}
+          actions={actions}
           close={() => setActionRecord(null)}
         />
       )}
@@ -1520,16 +1445,21 @@ function OrderList() {
   const [column, setColumn] = useState("Part #");
   const [sort, setSort] = useState("part");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
-  const [entry, setEntry] = useState("");
-  const [entryOptions, setEntryOptions] = useState<string[]>([]);
+  const [entry, setEntry] = useState<PortalOption | null>(null);
+  const [entryOptions, setEntryOptions] = useState<PortalOption[]>([]);
   useEffect(() => {
     const receiveEntries = (event: Event) => {
-      const entries = (event as CustomEvent<{ entries?: string[] }>).detail?.entries;
-      if (Array.isArray(entries)) setEntryOptions(entries.filter(Boolean));
+      const detail = (event as CustomEvent<{ kind?: string; options?: PortalOption[] }>).detail;
+      if (detail?.kind !== "orderSheet") return;
+      if (Array.isArray(detail.options)) setEntryOptions(detail.options);
     };
-    window.addEventListener("birchstreet:order-sheet-entries", receiveEntries);
-    window.dispatchEvent(new CustomEvent("birchstreet:request-order-sheet-entries"));
-    return () => window.removeEventListener("birchstreet:order-sheet-entries", receiveEntries);
+    window.addEventListener("birchstreet:selectize-options", receiveEntries);
+    window.dispatchEvent(
+      new CustomEvent("birchstreet:request-selectize-options", {
+        detail: { kind: "orderSheet" },
+      }),
+    );
+    return () => window.removeEventListener("birchstreet:selectize-options", receiveEntries);
   }, []);
   useEffect(() => {
     const receive = (event: Event) => {
@@ -1567,25 +1497,32 @@ function OrderList() {
           <label>
             <span>Select Entry</span>
             <select
-              value={entry}
+              value={entry?.value || ""}
               onChange={(e) => {
-                const nextEntry = e.target.value;
+                const nextEntry =
+                  entryOptions.find((option) => option.value === e.target.value) || null;
                 setEntry(nextEntry);
                 setQuery("");
                 setAppliedQuery("");
                 setRecords([]);
                 setSearchError("");
                 window.dispatchEvent(
-                  new CustomEvent("birchstreet:select-order-sheet-entry", {
-                    detail: { entry: nextEntry },
+                  new CustomEvent("birchstreet:select-selectize-option", {
+                    detail: {
+                      kind: "orderSheet",
+                      value: nextEntry?.value || "",
+                      label: nextEntry?.label || "",
+                    },
                   }),
                 );
               }}
               disabled={!entryOptions.length}
             >
               <option value="">Select Entry</option>
-              {entryOptions.map((value) => (
-                <option key={value}>{value}</option>
+              {entryOptions.map((option) => (
+                <option value={option.value} key={option.value}>
+                  {option.label}
+                </option>
               ))}
             </select>
           </label>
@@ -1600,10 +1537,11 @@ function OrderList() {
             setSearchError("");
             setRecords([]);
             window.dispatchEvent(
-              new CustomEvent("birchstreet:search", {
+              new CustomEvent("birchstreet:grid-search", {
                 detail: {
                   section: "orderList",
-                  entry,
+                  entryValue: entry.value,
+                  entryLabel: entry.label,
                   column,
                   query: query.trim(),
                 },
@@ -1635,12 +1573,38 @@ function OrderList() {
           ]}
           direction={direction}
           setDirection={setDirection}
+          belowSearch={
+            entry && appliedQuery ? (
+              <button
+                className="clear-live-filter"
+                onClick={() => {
+                  setLoading(true);
+                  setQuery("");
+                  setAppliedQuery("");
+                  window.dispatchEvent(
+                    new CustomEvent("birchstreet:grid-clear-filter", {
+                      detail: {
+                        section: "orderList",
+                        entryValue: entry.value,
+                        entryLabel: entry.label,
+                        column,
+                      },
+                    }),
+                  );
+                }}
+              >
+                Clear live BirchStreet filter
+              </button>
+            ) : undefined
+          }
         />
         {!entry && (
           <p className="order-instruction">Select the appropriate store from Select Entry first.</p>
         )}
         {entry && !appliedQuery && (
-          <p className="order-instruction">Enter a Search Value, then tap Search.</p>
+          <p className="order-instruction">
+            Live rows load after selection. Enter a Search Value to filter the BirchStreet grid.
+          </p>
         )}
         <ListHead text={`${list.length} order list items`} />
         <div className="stack">
@@ -1648,7 +1612,12 @@ function OrderList() {
             <article className="inventory-row" key={item.part}>
               <div className="row-top">
                 <span>PART # {item.part}</span>
-                <Pill status={item.source} tone={item.source === "Storeroom" ? "green" : "blue"} />
+                {item.source && (
+                  <Pill
+                    status={item.source}
+                    tone={item.source === "Storeroom" ? "green" : "blue"}
+                  />
+                )}
               </div>
               <h3>{item.description}</h3>
               <div className="data-grid">
@@ -1660,16 +1629,18 @@ function OrderList() {
                   <small>QUANTITY</small>
                   <b>{item.quantity}</b>
                 </span>
-                <span>
-                  <small>CATEGORY</small>
-                  <b>{item.category}</b>
-                </span>
+                {item.category && (
+                  <span>
+                    <small>CATEGORY</small>
+                    <b>{item.category}</b>
+                  </span>
+                )}
               </div>
               <footer>
                 <span>
                   <Icon name="building" size={14} /> {item.location}
                 </span>
-                <time>{item.date}</time>
+                {item.date && <time>{item.date}</time>}
               </footer>
             </article>
           ))}
@@ -1701,6 +1672,25 @@ function ItemList() {
   const [column, setColumn] = useState("Part #");
   const [sort, setSort] = useState("part");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
+  const [location, setLocation] = useState<PortalOption | null>(null);
+  const [locations, setLocations] = useState<PortalOption[]>([]);
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ kind?: string; options?: PortalOption[]; error?: string }>
+      ).detail;
+      if (detail?.kind !== "inventory") return;
+      setLocations(Array.isArray(detail.options) ? detail.options : []);
+      if (detail.error) setSearchError(detail.error);
+    };
+    window.addEventListener("birchstreet:selectize-options", receive);
+    window.dispatchEvent(
+      new CustomEvent("birchstreet:request-selectize-options", {
+        detail: { kind: "inventory" },
+      }),
+    );
+    return () => window.removeEventListener("birchstreet:selectize-options", receive);
+  }, []);
   useEffect(() => {
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<{ section?: string; records?: ItemRecord[] }>).detail;
@@ -1731,32 +1721,72 @@ function ItemList() {
   );
   return (
     <>
-      <Header title="Item List" />
+      <Header title="Inventory" />
       <div className="content">
+        <section className="entry-panel">
+          <label>
+            <span>Select Location</span>
+            <select
+              value={location?.value || ""}
+              onChange={(event) => {
+                const next =
+                  locations.find((option) => option.value === event.target.value) || null;
+                setLocation(next);
+                setQuery("");
+                setAppliedQuery("");
+                setRecords([]);
+                setSearchError("");
+                setLoading(Boolean(next));
+                window.dispatchEvent(
+                  new CustomEvent("birchstreet:select-selectize-option", {
+                    detail: {
+                      kind: "inventory",
+                      value: next?.value || "",
+                      label: next?.label || "",
+                    },
+                  }),
+                );
+              }}
+              disabled={!locations.length}
+            >
+              <option value="">Select Location</option>
+              {locations.map((option) => (
+                <option value={option.value} key={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
         <FilterTools
           query={query}
           setQuery={setQuery}
           onSearch={() => {
-            if (!query.trim() || loading) return;
+            if (!location || !query.trim() || loading) return;
             setAppliedQuery(query);
             setLoading(true);
             setSearchError("");
             setRecords([]);
             window.dispatchEvent(
-              new CustomEvent("birchstreet:search", {
-                detail: { section: "items", column, query: query.trim() },
+              new CustomEvent("birchstreet:grid-search", {
+                detail: {
+                  section: "items",
+                  entryValue: location.value,
+                  entryLabel: location.label,
+                  column,
+                  query: query.trim(),
+                },
               }),
             );
           }}
+          searchDisabled={!location}
           column={column}
           setColumn={setColumn}
           columns={[
-            { value: "Base UOM", label: "Base UOM" },
-            { value: "Category ID", label: "Category ID" },
-            { value: "Category name", label: "Category name" },
-            { value: "Commodity", label: "Commodity" },
             { value: "Description", label: "Description" },
             { value: "Part #", label: "Part #" },
+            { value: "Supplier name", label: "Supplier name" },
+            { value: "Order qty", label: "Order qty" },
           ]}
           sort={sort}
           setSort={setSort}
@@ -1764,46 +1794,53 @@ function ItemList() {
             { value: "part", label: "Part #" },
             { value: "description", label: "Description" },
             { value: "supplier", label: "Supplier name" },
-            { value: "onHand", label: "On Hand Qty" },
-            { value: "invUom", label: "Inventory UOM" },
-            { value: "orderUom", label: "Order UOM" },
-            { value: "price", label: "Price" },
-            { value: "category", label: "Category name" },
+            { value: "orderQty", label: "Order qty" },
           ]}
           direction={direction}
           setDirection={setDirection}
+          belowSearch={
+            location && appliedQuery ? (
+              <button
+                className="clear-live-filter"
+                onClick={() => {
+                  setLoading(true);
+                  setQuery("");
+                  setAppliedQuery("");
+                  window.dispatchEvent(
+                    new CustomEvent("birchstreet:grid-clear-filter", {
+                      detail: {
+                        section: "items",
+                        entryValue: location.value,
+                        entryLabel: location.label,
+                        column,
+                      },
+                    }),
+                  );
+                }}
+              >
+                Clear live BirchStreet filter
+              </button>
+            ) : undefined
+          }
         />
+        {!location && (
+          <p className="order-instruction">
+            Select the live BirchStreet Inventory location before searching.
+          </p>
+        )}
         <ListHead text={`${list.length} inventory items`} />
         <div className="stack">
           {list.map((item) => (
             <article className="inventory-row" key={item.part}>
               <div className="row-top">
                 <span>PART # {item.part}</span>
-                <b>{item.price ? `$${item.price.toFixed(2)}` : "—"}</b>
+                <b>Order qty {item.orderQty || "—"}</b>
               </div>
               <h3>{item.description}</h3>
               <p className="supplier">{item.supplier}</p>
-              <div className="data-grid">
-                <span>
-                  <small>ON HAND</small>
-                  <b>{item.onHand || "—"}</b>
-                </span>
-                <span>
-                  <small>INV UOM</small>
-                  <b>{item.invUom}</b>
-                </span>
-                <span>
-                  <small>ORDER UOM</small>
-                  <b>{item.orderUom}</b>
-                </span>
-              </div>
-              <footer>
-                <span>{item.category}</span>
-                <time>Updated {item.date}</time>
-              </footer>
             </article>
           ))}
-          {!list.length && (
+          {location && !list.length && (
             <div className="empty">
               <Icon name={loading ? "refresh" : "search"} size={30} />
               <b>
@@ -1812,14 +1849,14 @@ function ItemList() {
                   : searchError
                     ? "BirchStreet search failed"
                     : appliedQuery
-                      ? "No items found"
-                      : "Search to load items"}
+                      ? "No inventory items found"
+                      : "Loading live inventory"}
               </b>
               <small>
                 {searchError ||
                   (appliedQuery
-                    ? "BirchStreet returned no matching items."
-                    : "Enter a Search Value to query the BirchStreet Item List.")}
+                    ? "BirchStreet returned no matching inventory items."
+                    : "BirchStreet is loading the selected location.")}
               </small>
             </div>
           )}
@@ -1884,7 +1921,7 @@ function More({ exit, user }: { exit: () => void; user: PortalUser }) {
         <button className="exit" onClick={exit}>
           <Icon name="logout" /> Sign out
         </button>
-        <p className="version">Outrigger Birchstreet · Version 1.0</p>
+        <p className="version">Outrigger Birchstreet · Version 1.0.4</p>
       </div>
     </>
   );
@@ -1997,8 +2034,29 @@ function Shell({
   const [refreshing, setRefreshing] = useState(false);
   const touchStart = useRef<number | null>(null);
   useEffect(() => {
-    const timeout = window.setTimeout(exit, 5 * 60 * 1000);
-    return () => window.clearTimeout(timeout);
+    let timeout = 0;
+    const reset = () => {
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(
+        () => {
+          writeLog("warn", "Session expired after 5 minutes of inactivity");
+          exit();
+        },
+        5 * 60 * 1000,
+      );
+    };
+    ["pointerdown", "keydown", "touchstart"].forEach((name) =>
+      window.addEventListener(name, reset, { passive: true }),
+    );
+    window.addEventListener("birchstreet:activity", reset);
+    reset();
+    return () => {
+      window.clearTimeout(timeout);
+      ["pointerdown", "keydown", "touchstart"].forEach((name) =>
+        window.removeEventListener(name, reset),
+      );
+      window.removeEventListener("birchstreet:activity", reset);
+    };
   }, [exit]);
   useEffect(() => {
     if (!refreshing) return;
@@ -2189,7 +2247,12 @@ export default function App() {
         "Select";
       writeLog("info", `${label}: ${target.options[target.selectedIndex]?.text || target.value}`);
     };
+    const savePortalHost = (event: Event) => {
+      const host = (event as CustomEvent<{ host?: string }>).detail?.host;
+      if (host) localStorage.setItem("outrigger-portal-host", host);
+    };
     window.addEventListener("birchstreet:log", receiveLog);
+    window.addEventListener("birchstreet:portal-host", savePortalHost);
     window.addEventListener("error", captureError);
     window.addEventListener("unhandledrejection", captureRejection);
     document.addEventListener("click", captureClick, true);
@@ -2197,6 +2260,7 @@ export default function App() {
     writeLog("info", "Mobile interface started");
     return () => {
       window.removeEventListener("birchstreet:log", receiveLog);
+      window.removeEventListener("birchstreet:portal-host", savePortalHost);
       window.removeEventListener("error", captureError);
       window.removeEventListener("unhandledrejection", captureRejection);
       document.removeEventListener("click", captureClick, true);
